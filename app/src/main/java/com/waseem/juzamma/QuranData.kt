@@ -1,7 +1,9 @@
 package com.waseem.juzamma
 
 import androidx.compose.ui.graphics.Color
+import android.content.Context
 import kotlinx.coroutines.Dispatchers
+import org.json.JSONArray
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -17,8 +19,9 @@ data class Reciter(val name: String, val folder: String, val surahServer: String
 // جزء من نص الآية، مع قاعدة التجويد (حرف) إن وجدت
 data class Seg(val text: String, val rule: Char?)
 
-// الآية: النص العادي + النص الملوّن بالتجويد (بدون البسملة في الآية الأولى)
-data class Ayah(val number: Int, val text: String, val tajweed: List<Seg>)
+// الآية بنص مصحف المدينة (مجمع الملك فهد)
+// words: كلمات الآية كما تُكتب في المصحف، keys: نفس الكلمات بالإملاء العادي للمقارنة في التسميع
+data class Ayah(val number: Int, val text: String, val words: List<String>, val keys: List<String>)
 
 val reciters = listOf(
     Reciter("إسلام صبحي", "", "https://cdn.mp3quran.net/audio/islam-sobhi/r1/"),
@@ -45,7 +48,7 @@ val juzAmma = listOf(
     Surah(114, "الناس", 6)
 )
 
-const val BASMALA = "بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ"
+const val BASMALA = "بِسۡمِ ٱللَّهِ ٱلرَّحۡمَٰنِ ٱلرَّحِيمِ"
 
 fun ayahUrl(reciter: Reciter, surah: Int, ayah: Int): String =
     "https://everyayah.com/data/${reciter.folder}/" +
@@ -121,31 +124,55 @@ private fun dropChars(segs: List<Seg>, n: Int): List<Seg> {
     return out
 }
 
-// نص السورة بالرسم العثماني + نسخة التجويد الملوّنة
-suspend fun loadSurah(surah: Int): List<Ayah> = withContext(Dispatchers.IO) {
-    val conn = URL("https://api.alquran.cloud/v1/surah/$surah/editions/quran-uthmani,quran-tajweed")
+// ===== نص المصحف من داخل التطبيق (بدون إنترنت) =====
+private var juzCache: JSONArray? = null
+
+private val letter = Regex("[\\u0621-\\u064A\\u0671]")
+
+fun loadLocalSurah(context: Context, surah: Int): List<Ayah> {
+    val all = juzCache ?: JSONArray(
+        context.assets.open("juz30.json").bufferedReader().use { it.readText() }
+    ).also { juzCache = it }
+    val out = mutableListOf<Ayah>()
+    for (i in 0 until all.length()) {
+        val o = all.getJSONObject(i)
+        if (o.getInt("s") != surah) continue
+        // نشيل رقم الآية من آخر النص، ونضيفه بنفسنا وقت العرض
+        val text = o.getString("t").replace(Regex("[\\u00A0\\s]*[\\u0660-\\u0669]+\\s*$"), "").trim()
+        val words = text.split(Regex("\\s+")).filter { letter.containsMatchIn(it) }
+        val plain = o.getString("e").split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val keys = if (plain.size == words.size) plain.map { quranKey(it) } else words.map { quranKey(it) }
+        out += Ayah(o.getInt("a"), text, words, keys)
+    }
+    return out
+}
+
+// ألوان التجويد من الإنترنت (تشتغل بس لما تفعّل زر التجويد)
+suspend fun loadTajweed(surah: Int): List<List<Seg>> = withContext(Dispatchers.IO) {
+    val conn = URL("https://api.alquran.cloud/v1/surah/$surah/quran-tajweed")
         .openConnection() as HttpURLConnection
     conn.connectTimeout = 15000
     conn.readTimeout = 20000
     try {
         val body = conn.inputStream.bufferedReader().use { it.readText() }
-        val data = JSONObject(body).getJSONArray("data")
-        val plain = data.getJSONObject(0).getJSONArray("ayahs")
-        val taj = if (data.length() > 1) data.getJSONObject(1).getJSONArray("ayahs") else null
-        List(plain.length()) { i ->
-            var text = plain.getJSONObject(i).getString("text")
-            var segs = taj?.let { parseTajweed(it.getJSONObject(i).getString("text")) } ?: emptyList()
+        val arr = JSONObject(body).getJSONObject("data").getJSONArray("ayahs")
+        List(arr.length()) { i ->
+            var segs = parseTajweed(arr.getJSONObject(i).getString("text"))
             if (i == 0) {
-                val cut = basmalaCut(text)
-                if (cut > 0) text = text.substring(cut)
-                val segCut = basmalaCut(segs.joinToString("") { it.text })
-                if (segCut > 0) segs = dropChars(segs, segCut)
+                val cut = basmalaCut(segs.joinToString("") { it.text })
+                if (cut > 0) segs = dropChars(segs, cut)
             }
-            Ayah(i + 1, text.trim(), segs)
+            segs
         }
     } finally {
         conn.disconnect()
     }
+}
+
+// صوت الكلمة الصحيحة في التسميع (كلمة كلمة من quran.com)
+fun wordAudioUrls(surah: Int, ayah: Int, word: Int): List<String> {
+    val f = String.format(Locale.US, "%03d_%03d_%03d.mp3", surah, ayah, word)
+    return listOf("https://audio.qurancdn.com/wbw/$f", "https://verses.quran.com/wbw/$f")
 }
 
 // ===== توحيد الكتابة =====
@@ -193,7 +220,7 @@ fun similar(a: String, b: String): Boolean {
 }
 
 // كلمة متوقعة في التسميع
-data class TWord(val ayah: Int, val display: String, val key: String)
+data class TWord(val ayah: Int, val word: Int, val display: String, val key: String)
 
 data class TasmeeResult(val matched: Int, val errorAt: Int?, val wrongWord: String?)
 
