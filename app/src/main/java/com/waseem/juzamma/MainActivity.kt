@@ -730,7 +730,8 @@ fun AppScreen(player: ExoPlayer) {
                     else -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         SurahHeader(surah.name)
                         Spacer(Modifier.height(10.dp))
-                        Text(
+                        // في التسميع البسملة تنكتب لما تقولها، فما نعرضها هنا
+                        if (!tasmeeOn) Text(
                             BASMALA,
                             fontFamily = QuranFont,
                             fontSize = (fontSize * 1.05f).sp,
