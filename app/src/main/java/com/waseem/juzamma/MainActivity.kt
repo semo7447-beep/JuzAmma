@@ -36,6 +36,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -566,6 +570,39 @@ fun AppScreen(player: ExoPlayer) {
             }
             HorizontalDivider(color = Color(0xFFEFE6CC))
 
+            // ===== النزول التلقائي للآية =====
+            val scrollState = rememberScrollState()
+            val density = LocalDensity.current
+            var textLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
+            var textY by remember { mutableFloatStateOf(0f) }
+            val body = if (tasmeeOn) {
+                tasmeeText(tasmeeWords, tasmeeMatched, tasmeeErrorAt)
+            } else {
+                ayatText(ayat, from, to, whole, currentAyah, tajweed)
+            }
+            // الهدف: الآية اللي تنقرأ، وإذا ما فيه قراءة فأول آية في المقطع
+            val target = when {
+                tasmeeOn -> -2
+                currentAyah >= 0 -> currentAyah
+                else -> from
+            }
+            LaunchedEffect(target, textLayout) {
+                val layout = textLayout ?: return@LaunchedEffect
+                val pad = with(density) { 12.dp.toPx() }
+                val margin = with(density) { 70.dp.toPx() }
+                val y = when (target) {
+                    -2 -> scrollState.maxValue.toFloat()
+                    0 -> 0f
+                    else -> {
+                        val ann = body.getStringAnnotations("ayah", 0, body.length)
+                            .firstOrNull { it.item == target.toString() } ?: return@LaunchedEffect
+                        val line = layout.getLineForOffset(ann.start.coerceAtMost(layout.layoutInput.text.length - 1))
+                        pad + textY + layout.getLineTop(line) - margin
+                    }
+                }
+                scrollState.animateScrollTo(y.toInt().coerceIn(0, scrollState.maxValue))
+            }
+
             Box(
                 Modifier
                     .fillMaxSize()
@@ -582,7 +619,7 @@ fun AppScreen(player: ExoPlayer) {
                             } while (event.changes.any { it.pressed })
                         }
                     }
-                    .verticalScroll(rememberScrollState())
+                    .verticalScroll(scrollState)
                     .padding(horizontal = 14.dp, vertical = 12.dp),
                 contentAlignment = Alignment.TopCenter
             ) {
@@ -608,18 +645,16 @@ fun AppScreen(player: ExoPlayer) {
                                 .padding(horizontal = 8.dp)
                         )
                         Spacer(Modifier.height(6.dp))
-                        val body = if (tasmeeOn) {
-                            tasmeeText(tasmeeWords, tasmeeMatched, tasmeeErrorAt)
-                        } else {
-                            ayatText(ayat, from, to, whole, currentAyah, tajweed)
-                        }
                         Text(
                             body,
                             fontFamily = QuranFont,
                             fontSize = fontSize.sp,
                             lineHeight = (fontSize * 2.1f).sp,
                             textAlign = TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth()
+                            onTextLayout = { textLayout = it },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onGloballyPositioned { textY = it.positionInParent().y }
                         )
                     }
                 }
@@ -750,6 +785,7 @@ fun ayatText(
     ayat: List<Ayah>, from: Int, to: Int, whole: Boolean, current: Int, tajweed: Boolean
 ): AnnotatedString = buildAnnotatedString {
     ayat.forEach { a ->
+        pushStringAnnotation("ayah", a.number.toString())
         val inRange = whole || a.number in from..to
         val bg = if (a.number == current) Highlight else Color.Unspecified
         if (tajweed && a.tajweed.isNotEmpty()) {
@@ -764,6 +800,7 @@ fun ayatText(
             withStyle(SpanStyle(background = bg, color = if (inRange) Ink else Faded)) { append(a.text) }
         }
         withStyle(SpanStyle(color = Gold)) { append(" ﴿${arabicDigits(a.number)}﴾ ") }
+        pop()
     }
 }
 
@@ -790,7 +827,7 @@ fun SurahHeader(name: String) {
     Box(
         Modifier
             .fillMaxWidth()
-            .height(58.dp)
+            .heightIn(min = 60.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(Brush.horizontalGradient(listOf(Color(0xFFD9C79C), Color(0xFFF3E9CF), Color(0xFFD9C79C))))
             .border(2.dp, Frame, RoundedCornerShape(10.dp))
@@ -809,9 +846,12 @@ fun SurahHeader(name: String) {
                     .clip(RoundedCornerShape(50))
                     .background(Paper)
                     .border(1.dp, Frame, RoundedCornerShape(50))
-                    .padding(horizontal = 26.dp, vertical = 2.dp)
+                    .padding(horizontal = 26.dp, vertical = 0.dp)
             ) {
-                Text("سُورَةُ $name", fontFamily = QuranFont, fontSize = 22.sp, color = Ink)
+                Text(
+                    "سُورَةُ $name", fontFamily = QuranFont, fontSize = 21.sp,
+                    lineHeight = 44.sp, color = Ink
+                )
             }
             Spacer(Modifier.weight(1f))
             Text("۞", fontFamily = QuranFont, fontSize = 22.sp, color = Color(0xFF9C7F43))
