@@ -327,8 +327,14 @@ fun AppScreen(player: ExoPlayer) {
         speakingWord = true
         pendingWordUrls.clear()
         // صوت الكلمة نفسها، وإذا ما توفر نسمّعك الآية كاملة بصوت الحصري المعلّم
-        pendingWordUrls += wordAudioUrls(surah.number, w.ayah, w.word)
-        pendingWordUrls += ayahUrl(reciters[3], surah.number, w.ayah)
+        if (w.ayah == 0) {
+            // كلمات البسملة من أول الفاتحة
+            pendingWordUrls += wordAudioUrls(1, 1, w.word)
+            pendingWordUrls += ayahUrl(reciters[3], 1, 1)
+        } else {
+            pendingWordUrls += wordAudioUrls(surah.number, w.ayah, w.word)
+            pendingWordUrls += ayahUrl(reciters[3], surah.number, w.ayah)
+        }
         playNextWordUrl()
     }
 
@@ -338,7 +344,12 @@ fun AppScreen(player: ExoPlayer) {
         wordPlayer.stop()
         speakingWord = false
         stopPlaying()
-        tasmeeWords = ayat.filter { it.number in f..t }.flatMap { a ->
+        // إذا بدأ من أول السورة، التسميع يبدأ بالبسملة (آية رقم ٠ عندنا)
+        val basmala = if (f == 1) {
+            BASMALA.split(" ").zip(listOf("بسم", "الله", "الرحمن", "الرحيم"))
+                .mapIndexed { i, (w, k) -> TWord(0, i + 1, w, quranKey(k)) }
+        } else emptyList()
+        tasmeeWords = basmala + ayat.filter { it.number in f..t }.flatMap { a ->
             a.words.mapIndexed { i, w -> TWord(a.number, i + 1, w, a.keys.getOrElse(i) { quranKey(w) }) }
                 .filter { it.key.isNotEmpty() }
         }
@@ -392,7 +403,13 @@ fun AppScreen(player: ExoPlayer) {
         if (!tasmeeOn || speakingWord) return
         tasmeeSpoken = text
         tasmeeRetries = 0
-        val r = alignRecitation(tasmeeWords, tasmeeStart, text, final)
+        var r = alignRecitation(tasmeeWords, tasmeeStart, text, final)
+        // إذا بدأ بالآية الأولى مباشرة بدون البسملة، نقبلها ونكمل
+        if (r.errorAt == 0 && tasmeeStart == 0 && tasmeeWords.firstOrNull()?.ayah == 0) {
+            val skip = tasmeeWords.indexOfFirst { it.ayah != 0 }
+            val r2 = alignRecitation(tasmeeWords, skip, text, final)
+            if (r2.errorAt == null || r2.errorAt > skip) { tasmeeStart = skip; r = r2 }
+        }
         // إذا كان فيه غلط وقلت الكلمة الصحيحة، نشيل الغلط ونكمل
         tasmeeErrorAt?.let { if (r.matched > it) { tasmeeErrorAt = null; tasmeeWrong = "" } }
         tasmeeMatched = r.matched
@@ -915,7 +932,9 @@ fun tasmeeText(words: List<TWord>, matched: Int, errorAt: Int?): AnnotatedString
         val color = if (i == errorAt) Wrong else Correct
         withStyle(SpanStyle(color = color)) { append(w.display) }
         val lastOfAyah = i == words.size - 1 || words[i + 1].ayah != w.ayah
-        if (lastOfAyah && i != errorAt) {
+        if (lastOfAyah && i != errorAt && w.ayah == 0) {
+            append("\n") // البسملة في سطر لحالها
+        } else if (lastOfAyah && i != errorAt) {
             withStyle(SpanStyle(color = Gold)) { append(ayahMark(w.ayah)) }
         } else {
             append(" ")
