@@ -1,5 +1,6 @@
 package com.waseem.juzamma
 
+import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -13,14 +14,17 @@ data class Surah(val number: Int, val name: String, val ayahCount: Int)
 // surahServer: لقارئ ما عنده إلا السورة كاملة (من mp3quran.net)
 data class Reciter(val name: String, val folder: String, val surahServer: String? = null)
 
+// جزء من نص الآية، مع قاعدة التجويد (حرف) إن وجدت
+data class Seg(val text: String, val rule: Char?)
+
+// الآية: النص العادي + النص الملوّن بالتجويد (بدون البسملة في الآية الأولى)
+data class Ayah(val number: Int, val text: String, val tajweed: List<Seg>)
+
 val reciters = listOf(
     Reciter("إسلام صبحي", "", "https://cdn.mp3quran.net/audio/islam-sobhi/r1/"),
     Reciter("عبد الله بصفر", "Abdullah_Basfar_192kbps"),
     Reciter("علي الحذيفي", "Hudhaify_128kbps")
 )
-
-fun surahUrl(server: String, surah: Int): String =
-    server + String.format(Locale.US, "%03d.mp3", surah)
 
 // سور جزء عم من النبأ إلى الناس
 val juzAmma = listOf(
@@ -39,26 +43,110 @@ val juzAmma = listOf(
     Surah(114, "الناس", 6)
 )
 
+const val BASMALA = "بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ"
+
 fun ayahUrl(reciter: Reciter, surah: Int, ayah: Int): String =
     "https://everyayah.com/data/${reciter.folder}/" +
         String.format(Locale.US, "%03d%03d.mp3", surah, ayah)
 
-// نص السورة بالرسم العثماني
-suspend fun loadAyat(surah: Int): List<String> = withContext(Dispatchers.IO) {
-    val conn = URL("https://api.alquran.cloud/v1/surah/$surah/quran-uthmani")
+fun surahUrl(server: String, surah: Int): String =
+    server + String.format(Locale.US, "%03d.mp3", surah)
+
+// ===== ألوان التجويد =====
+data class TajweedRule(val name: String, val color: Color)
+
+val tajweedRules = mapOf(
+    'h' to TajweedRule("همزة وصل", Color(0xFF9A9A9A)),
+    's' to TajweedRule("لا يُلفظ", Color(0xFF9A9A9A)),
+    'l' to TajweedRule("لام شمسية", Color(0xFF9A9A9A)),
+    'n' to TajweedRule("مد طبيعي", Color(0xFF537FFF)),
+    'p' to TajweedRule("مد جائز", Color(0xFF4050FF)),
+    'o' to TajweedRule("مد واجب", Color(0xFF2144C1)),
+    'm' to TajweedRule("مد لازم", Color(0xFF000EBC)),
+    'q' to TajweedRule("قلقلة", Color(0xFFDD0008)),
+    'c' to TajweedRule("إخفاء شفوي", Color(0xFFD500B7)),
+    'f' to TajweedRule("إخفاء", Color(0xFF9400A8)),
+    'w' to TajweedRule("إدغام شفوي", Color(0xFF58B800)),
+    'i' to TajweedRule("إقلاب", Color(0xFF26BFFD)),
+    'a' to TajweedRule("إدغام بغنة", Color(0xFF169777)),
+    'u' to TajweedRule("إدغام بلا غنة", Color(0xFF169200)),
+    'd' to TajweedRule("إدغام متجانسين", Color(0xFFA1A1A1)),
+    'b' to TajweedRule("إدغام متقاربين", Color(0xFFA1A1A1)),
+    'g' to TajweedRule("غنة", Color(0xFFFF7E1E))
+)
+
+// القواعد اللي تظهر في الشرح تحت أزرار التجويد
+val tajweedLegend = listOf('g', 'f', 'a', 'i', 'q', 'n', 'o', 'm')
+
+private val tajweedTag = Regex("\\[([a-z])(?::\\d+)?\\[([^\\]]*)\\]")
+
+fun parseTajweed(text: String): List<Seg> {
+    val out = mutableListOf<Seg>()
+    var last = 0
+    for (m in tajweedTag.findAll(text)) {
+        if (m.range.first > last) out += Seg(text.substring(last, m.range.first), null)
+        out += Seg(m.groupValues[2], m.groupValues[1][0])
+        last = m.range.last + 1
+    }
+    if (last < text.length) out += Seg(text.substring(last), null)
+    return out
+}
+
+// عدد الحروف اللي نشيلها من بداية الآية الأولى عشان نحذف البسملة
+private fun basmalaCut(plain: String): Int {
+    val words = plain.trim().split(Regex("\\s+"))
+    if (words.size <= 4 || normalizeArabic(words[0]).filter { it in 'ء'..'ي' } != "بسم") return 0
+    var spaces = 0
+    for ((i, c) in plain.withIndex()) {
+        if (c == ' ') {
+            spaces++
+            if (spaces == 4) return i + 1
+        }
+    }
+    return 0
+}
+
+private fun dropChars(segs: List<Seg>, n: Int): List<Seg> {
+    var left = n
+    val out = mutableListOf<Seg>()
+    for (s in segs) {
+        when {
+            left <= 0 -> out += s
+            s.text.length <= left -> left -= s.text.length
+            else -> { out += Seg(s.text.substring(left), s.rule); left = 0 }
+        }
+    }
+    return out
+}
+
+// نص السورة بالرسم العثماني + نسخة التجويد الملوّنة
+suspend fun loadSurah(surah: Int): List<Ayah> = withContext(Dispatchers.IO) {
+    val conn = URL("https://api.alquran.cloud/v1/surah/$surah/editions/quran-uthmani,quran-tajweed")
         .openConnection() as HttpURLConnection
     conn.connectTimeout = 15000
-    conn.readTimeout = 15000
+    conn.readTimeout = 20000
     try {
         val body = conn.inputStream.bufferedReader().use { it.readText() }
-        val arr = JSONObject(body).getJSONObject("data").getJSONArray("ayahs")
-        List(arr.length()) { arr.getJSONObject(it).getString("text") }
+        val data = JSONObject(body).getJSONArray("data")
+        val plain = data.getJSONObject(0).getJSONArray("ayahs")
+        val taj = if (data.length() > 1) data.getJSONObject(1).getJSONArray("ayahs") else null
+        List(plain.length()) { i ->
+            var text = plain.getJSONObject(i).getString("text")
+            var segs = taj?.let { parseTajweed(it.getJSONObject(i).getString("text")) } ?: emptyList()
+            if (i == 0) {
+                val cut = basmalaCut(text)
+                if (cut > 0) text = text.substring(cut)
+                val segCut = basmalaCut(segs.joinToString("") { it.text })
+                if (segCut > 0) segs = dropChars(segs, segCut)
+            }
+            Ayah(i + 1, text.trim(), segs)
+        }
     } finally {
         conn.disconnect()
     }
 }
 
-// توحيد الكتابة عشان الأوامر الصوتية تتطابق
+// ===== توحيد الكتابة =====
 fun normalizeArabic(s: String): String {
     val sb = StringBuilder()
     for (c in s) {
@@ -67,14 +155,69 @@ fun normalizeArabic(s: String): String {
             'ة' -> sb.append('ه')
             'ى' -> sb.append('ي')
             in '٠'..'٩' -> sb.append('0' + (c - '٠'))
-            in 'ً'..'ٟ', 'ٰ' -> {} // حذف التشكيل
+            in 'ً'..'ٟ', 'ٰ', 'ـ' -> {} // حذف التشكيل والتطويل
             else -> sb.append(c)
         }
     }
     return sb.toString()
 }
 
-// يحوّل الأرقام المنطوقة إلى أرقام: "من ايه ثلاثه الى خمسه وعشرين" ← "من ايه 3 الى 25"
+// كلمة القرآن بشكل بسيط للمقارنة في التسميع
+fun quranKey(word: String): String =
+    normalizeArabic(word)
+        .replace('ؤ', 'و').replace('ئ', 'ي').replace("ء", "")
+        .filter { it in 'ا'..'ي' || it == 'ب' }
+
+private fun distance(a: String, b: String): Int {
+    val dp = IntArray(b.length + 1) { it }
+    for (i in 1..a.length) {
+        var prev = dp[0]
+        dp[0] = i
+        for (j in 1..b.length) {
+            val tmp = dp[j]
+            dp[j] = minOf(dp[j] + 1, dp[j - 1] + 1, prev + if (a[i - 1] == b[j - 1]) 0 else 1)
+            prev = tmp
+        }
+    }
+    return dp[b.length]
+}
+
+fun similar(a: String, b: String): Boolean {
+    if (a == b) return true
+    if (a.isEmpty() || b.isEmpty()) return false
+    val d = distance(a, b)
+    val len = maxOf(a.length, b.length)
+    return if (len <= 3) d <= 1 else d <= (len * 0.4).toInt()
+}
+
+// كلمة متوقعة في التسميع
+data class TWord(val ayah: Int, val display: String, val key: String)
+
+data class TasmeeResult(val matched: Int, val errorAt: Int?, val wrongWord: String?)
+
+// نقارن اللي قاله المستخدم بالكلمات المتوقعة، من كلمة البداية
+fun alignRecitation(expected: List<TWord>, start: Int, spokenRaw: String, final: Boolean): TasmeeResult {
+    val spoken = spokenRaw.split(Regex("\\s+")).map { quranKey(it) }.filter { it.isNotEmpty() }
+    val limit = if (final) spoken.size else spoken.size - 1 // آخر كلمة في النتيجة المؤقتة ممكن تتغير
+    var p = start
+    var i = 0
+    fun exp(k: Int) = expected.getOrNull(k)?.key
+    while (i < limit && p < expected.size) {
+        val w = spoken[i]
+        val e0 = exp(p)!!
+        val e1 = exp(p + 1)
+        when {
+            similar(w, e0) -> { p++; i++ }
+            i + 1 < spoken.size && similar(w + spoken[i + 1], e0) -> { p++; i += 2 }
+            e1 != null && similar(w, e0 + e1) -> { p += 2; i++ }
+            e1 != null && similar(w, e1) -> { p += 2; i++ } // الجهاز ما سمع كلمة
+            else -> return TasmeeResult(p, p, spokenRaw.split(Regex("\\s+")).getOrNull(i) ?: w)
+        }
+    }
+    return TasmeeResult(p, null, null)
+}
+
+// ===== الأرقام المنطوقة =====
 private val units = mapOf(
     "واحد" to 1, "وحده" to 1, "اول" to 1, "الاولي" to 1,
     "اثنين" to 2, "اثنان" to 2, "اتنين" to 2, "ثنتين" to 2, "الثانيه" to 2,
@@ -98,11 +241,11 @@ private val teens = mapOf(
     "تسعطعش" to 19, "تسعتاش" to 19
 )
 
+// يحوّل الأرقام المنطوقة إلى أرقام: "من ايه ثلاثه الى خمسه وعشرين" ← "من ايه 3 الى 25"
 fun wordsToDigits(text: String): String {
     val words = text.split(Regex("\\s+")).filter { it.isNotEmpty() }
     val out = mutableListOf<String>()
     var i = 0
-    fun unitOf(w: String) = units[w] ?: units[w.removePrefix("و")]
     fun tenOf(w: String) = tens[w] ?: tens[w.removePrefix("و")]
     while (i < words.size) {
         val w = words[i]
@@ -111,10 +254,10 @@ fun wordsToDigits(text: String): String {
             teens[w] != null -> { out += teens[w].toString(); i++ }
             tenOf(w) != null -> { out += tenOf(w).toString(); i++ }
             units[w] != null && next != null && tenOf(next) != null -> {
-                out += (units[w]!! + tenOf(next)!!).toString(); i += 2   // خمسه وعشرين
+                out += (units[w]!! + tenOf(next)!!).toString(); i += 2
             }
             units[w] != null && next != null && (next == "عشر" || next == "عشره") && units[w]!! < 10 -> {
-                out += (units[w]!! + 10).toString(); i += 2              // خمسه عشر
+                out += (units[w]!! + 10).toString(); i += 2
             }
             units[w] != null -> { out += units[w].toString(); i++ }
             else -> { out += w; i++ }

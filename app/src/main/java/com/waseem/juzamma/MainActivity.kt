@@ -13,7 +13,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.content.ContextCompat
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -32,12 +32,16 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -45,6 +49,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -60,10 +65,16 @@ val Paper = Color(0xFFFFFDF6)
 val Ink = Color(0xFF2A2416)
 val Muted = Color(0xFF6B5F45)
 val Faded = Color(0xFFB3A888)
+val Gold = Color(0xFFB08A10)
+val Frame = Color(0xFFC9B68A)
 val Panel = Color(0xFF211C10)
 val PanelSoft = Color(0xFF3A3220)
 val PanelText = Color(0xFFFFF6D6)
 val PanelMuted = Color(0xFFCDBF95)
+val Correct = Color(0xFF1E7B34)
+val Wrong = Color(0xFFC62828)
+
+val QuranFont = FontFamily(Font(R.font.amiri_quran))
 
 class MainActivity : ComponentActivity() {
     private lateinit var player: ExoPlayer
@@ -117,7 +128,7 @@ fun AppScreen(player: ExoPlayer) {
 
     var surah by remember { mutableStateOf(juzAmma.first { it.number == 83 }) }
     var reciter by remember { mutableStateOf(reciters[1]) }
-    var ayat by remember { mutableStateOf<List<String>>(emptyList()) }
+    var ayat by remember { mutableStateOf<List<Ayah>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var loadError by remember { mutableStateOf(false) }
     var reloadKey by remember { mutableIntStateOf(0) }
@@ -125,19 +136,30 @@ fun AppScreen(player: ExoPlayer) {
     var fromText by remember { mutableStateOf("1") }
     var toText by remember { mutableStateOf("5") }
     var loop by remember { mutableStateOf(true) }
+    var tajweed by remember { mutableStateOf(false) }
     var isPlaying by remember { mutableStateOf(false) }
-    var playingFrom by remember { mutableIntStateOf(0) }
-    var currentIndex by remember { mutableIntStateOf(-1) }
+    var playingKey by remember { mutableStateOf("") }
+    var currentAyah by remember { mutableIntStateOf(-1) } // 0 = البسملة
     var playError by remember { mutableStateOf(false) }
     var surahMenu by remember { mutableStateOf(false) }
     var listening by remember { mutableStateOf(false) }
     var lastHeard by remember { mutableStateOf("") }
 
+    // حالة التسميع
+    var tasmeeOn by remember { mutableStateOf(false) }
+    var tasmeeWords by remember { mutableStateOf<List<TWord>>(emptyList()) }
+    var tasmeeMatched by remember { mutableIntStateOf(0) }
+    var tasmeeStart by remember { mutableIntStateOf(0) }
+    var tasmeeErrorAt by remember { mutableStateOf<Int?>(null) }
+    var tasmeeWrong by remember { mutableStateOf("") }
+    var tasmeeSpoken by remember { mutableStateOf("") }
+    var tasmeeRetries by remember { mutableIntStateOf(0) }
+
     LaunchedEffect(surah, reloadKey) {
         loading = true
         loadError = false
         ayat = try {
-            loadAyat(surah.number)
+            loadSurah(surah.number)
         } catch (e: Exception) {
             loadError = true
             emptyList()
@@ -151,7 +173,7 @@ fun AppScreen(player: ExoPlayer) {
                 isPlaying = playing
             }
             override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
-                currentIndex = player.currentMediaItemIndex
+                currentAyah = item?.mediaId?.toIntOrNull() ?: -1
             }
             override fun onPlayerError(error: PlaybackException) {
                 playError = true
@@ -163,51 +185,147 @@ fun AppScreen(player: ExoPlayer) {
 
     val from = (fromText.toIntOrNull() ?: 1).coerceIn(1, surah.ayahCount)
     val to = (toText.toIntOrNull() ?: from).coerceIn(from, surah.ayahCount)
-    val currentAyah = if (playingFrom > 0 && currentIndex >= 0) playingFrom + currentIndex else -1
     val whole = reciter.surahServer != null
+    val rangeKey = "${reciter.name}|${surah.number}|$from|$to"
+
+    fun ayahItem(n: Int): MediaItem =
+        MediaItem.Builder().setUri(ayahUrl(reciter, surah.number, n)).setMediaId(n.toString()).build()
 
     fun stopPlaying() {
         player.stop()
         player.clearMediaItems()
-        playingFrom = 0
-        currentIndex = -1
+        playingKey = ""
+        currentAyah = -1
     }
 
     fun startPlaying() {
         playError = false
         val server = reciter.surahServer
         val items = if (server != null) {
-            listOf(MediaItem.fromUri(surahUrl(server, surah.number)))
+            listOf(MediaItem.Builder().setUri(surahUrl(server, surah.number)).setMediaId("-1").build())
         } else {
-            (from..to).map { MediaItem.fromUri(ayahUrl(reciter, surah.number, it)) }
+            val list = mutableListOf<MediaItem>()
+            if (from == 1) {
+                // البسملة قبل الآية الأولى
+                list += MediaItem.Builder().setUri(ayahUrl(reciter, 1, 1)).setMediaId("0").build()
+            }
+            (from..to).forEach { list += ayahItem(it) }
+            list
         }
         player.setMediaItems(items)
         player.repeatMode = if (loop) Player.REPEAT_MODE_ALL else Player.REPEAT_MODE_OFF
         player.prepare()
         player.play()
-        playingFrom = if (server != null) -1 else from
-        currentIndex = if (server != null) -1 else 0
+        playingKey = rangeKey
     }
 
     fun addNextAyah() {
         if (whole || to >= surah.ayahCount) return
         val newTo = to + 1
         toText = newTo.toString()
-        if (playingFrom > 0) {
-            player.addMediaItem(MediaItem.fromUri(ayahUrl(reciter, surah.number, newTo)))
+        if (playingKey == rangeKey) {
+            player.addMediaItem(ayahItem(newTo))
+            playingKey = "${reciter.name}|${surah.number}|$from|$newTo"
         }
     }
 
     fun onPlayPause() {
         if (isPlaying) {
             player.pause()
-        } else if (player.playbackState == Player.STATE_READY && (
-                (whole && playingFrom == -1 && player.mediaItemCount == 1) ||
-                (!whole && playingFrom == from && player.mediaItemCount == to - from + 1))
-        ) {
+        } else if (playingKey == rangeKey && player.playbackState == Player.STATE_READY) {
             player.play()
         } else {
             startPlaying()
+        }
+    }
+
+    fun changeSurah(s: Surah) {
+        if (s == surah) return
+        stopPlaying()
+        tasmeeOn = false
+        surah = s
+        fromText = "1"
+        toText = minOf(5, s.ayahCount).toString()
+    }
+
+    val recognizer = remember { SpeechRecognizer.createSpeechRecognizer(context) }
+
+    fun listenIntent(partial: Boolean) = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ar-SA")
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ar-SA")
+        putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, "ar-SA")
+        putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+        if (partial) {
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 4000L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 4000L)
+        }
+    }
+
+    // ===== التسميع =====
+    fun listenTasmee() {
+        recognizer.startListening(listenIntent(partial = true))
+    }
+
+    fun startTasmee() {
+        if (ayat.isEmpty()) return
+        recognizer.cancel()
+        stopPlaying()
+        tasmeeWords = ayat.filter { it.number in from..to }.flatMap { a ->
+            a.text.split(Regex("\\s+"))
+                .map { TWord(a.number, it, quranKey(it)) }
+                .filter { it.key.isNotEmpty() }
+        }
+        tasmeeMatched = 0
+        tasmeeStart = 0
+        tasmeeErrorAt = null
+        tasmeeWrong = ""
+        tasmeeSpoken = ""
+        tasmeeRetries = 0
+        tasmeeOn = true
+        listenTasmee()
+    }
+
+    fun endTasmee() {
+        recognizer.cancel()
+        listening = false
+        tasmeeOn = false
+    }
+
+    fun continueTasmee() {
+        // يكمل من الكلمة اللي غلط فيها
+        tasmeeStart = tasmeeErrorAt ?: tasmeeMatched
+        tasmeeMatched = tasmeeStart
+        tasmeeErrorAt = null
+        tasmeeWrong = ""
+        tasmeeSpoken = ""
+        tasmeeRetries = 0
+        listenTasmee()
+    }
+
+    fun onTasmeeSpeech(text: String, final: Boolean) {
+        if (!tasmeeOn || tasmeeErrorAt != null) return
+        tasmeeSpoken = text
+        tasmeeRetries = 0
+        val r = alignRecitation(tasmeeWords, tasmeeStart, text, final)
+        tasmeeMatched = r.matched
+        when {
+            r.errorAt != null -> {
+                // غلط: نوقف ونوضح الصح
+                tasmeeErrorAt = r.errorAt
+                tasmeeWrong = r.wrongWord ?: ""
+                recognizer.cancel()
+                listening = false
+            }
+            r.matched >= tasmeeWords.size -> {
+                recognizer.cancel()
+                listening = false
+            }
+            final -> {
+                tasmeeStart = r.matched
+                listenTasmee()
+            }
         }
     }
 
@@ -217,17 +335,21 @@ fun AppScreen(player: ExoPlayer) {
         val t = wordsToDigits(normalizeArabic(raw))
         fun has(vararg words: String) = words.any { t.contains(it) }
 
+        // التجويد والتسميع
+        if (has("تجويد")) {
+            tajweed = !has("بدون", "وقف", "الغ", "طف", "شيل", "بلاش")
+            return true
+        }
+        if (has("تسميع", "اختبرني", "سمع لي")) {
+            startTasmee(); return true
+        }
+
         // اختيار سورة: "سورة الناس" أو "افتح الفلق"
         val surahMatch = juzAmma
             .filter { t.contains(normalizeArabic(it.name).removePrefix("ال")) }
             .maxByOrNull { it.name.length }
         if (surahMatch != null && (has("سوره", "افتح", "روح", "ودني") || t.trim().length <= 10)) {
-            if (surahMatch != surah) {
-                stopPlaying()
-                surah = surahMatch
-                fromText = "1"
-                toText = minOf(5, surahMatch.ayahCount).toString()
-            }
+            changeSurah(surahMatch)
             return true
         }
 
@@ -241,7 +363,6 @@ fun AppScreen(player: ExoPlayer) {
         }
 
         val handled = when {
-            // القارئ
             has("بصفر", "بصفار") -> { stopPlaying(); reciter = reciters[1]; true }
             has("حذيفي", "حذافي") -> { stopPlaying(); reciter = reciters[2]; true }
             has("صبحي", "اسلام") -> { stopPlaying(); reciter = reciters[0]; true }
@@ -250,32 +371,26 @@ fun AppScreen(player: ExoPlayer) {
                 reciter = reciters[(reciters.indexOf(reciter) + 1) % reciters.size]
                 true
             }
-            // إيقاف التكرار
             has("تكرار", "كرر", "عيد") && has("وقف", "بطل", "الغ", "شيل", "طف", "سكر", "بلاش") -> {
                 loop = false
                 player.repeatMode = Player.REPEAT_MODE_OFF
                 true
             }
-            // زيادة آية
-            has("زد", "زيد", "زود", "زودني", "زيدني", "اضف", "ضيف", "بعدها", "الي بعدها", "التاليه", "الجايه") -> {
+            has("زد", "زيد", "زود", "زودني", "زيدني", "اضف", "ضيف", "بعدها", "التاليه", "الجايه") -> {
                 addNextAyah(); true
             }
-            // التكرار
             has("كرر", "تكرار", "عيد", "اعد", "عاود", "رجع") -> {
                 loop = true
                 player.repeatMode = Player.REPEAT_MODE_ALL
                 if (!isPlaying) startPlaying()
                 true
             }
-            // إيقاف القراءة
             has("وقف", "ايقاف", "اسكت", "خلاص", "استني", "اصبر", "ستوب", "بطل") ||
                 t.split(" ").any { it == "بس" || it == "قف" } -> {
                 player.pause(); true
             }
-            // التكبير والتصغير
             has("كبر", "كبير", "اكبر", "وضح") -> { fontSize = (fontSize + 6f).coerceAtMost(72f); true }
             has("صغر", "صغير", "اصغر") -> { fontSize = (fontSize - 6f).coerceAtLeast(14f); true }
-            // التشغيل
             has("شغل", "ابدا", "اقرا", "كمل", "واصل", "يلا", "تابع", "سمعني") -> { startPlaying(); true }
             else -> false
         }
@@ -283,15 +398,35 @@ fun AppScreen(player: ExoPlayer) {
         return handled || rangeSet
     }
 
-    fun onSpeechResults(options: List<String>) {
-        // نجرب كل الاحتمالات اللي سمعها لين نلقى أمر مفهوم
+    fun onCommandResults(options: List<String>) {
         val understood = options.firstOrNull { handleCommand(it) }
-        lastHeard = if (understood != null) understood
-        else "ما فهمت: ${options.firstOrNull() ?: ""}"
+        lastHeard = understood ?: "ما فهمت: ${options.firstOrNull() ?: ""}"
     }
 
-    val onCommand by rememberUpdatedState<(List<String>) -> Unit> { onSpeechResults(it) }
-    val recognizer = remember { SpeechRecognizer.createSpeechRecognizer(context) }
+    // نربط مستمع الصوت بآخر نسخة من الدوال
+    val onFinal by rememberUpdatedState<(List<String>) -> Unit> { options ->
+        if (tasmeeOn) onTasmeeSpeech(options.first(), true) else onCommandResults(options)
+    }
+    val onPartial by rememberUpdatedState<(String) -> Unit> { text ->
+        if (tasmeeOn) onTasmeeSpeech(text, false)
+    }
+    val onSpeechError by rememberUpdatedState<(Int) -> Unit> { code ->
+        if (tasmeeOn && tasmeeErrorAt == null && tasmeeMatched < tasmeeWords.size) {
+            // في التسميع: إذا سكت شوي نرجع نسمع
+            if ((code == SpeechRecognizer.ERROR_NO_MATCH || code == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) &&
+                tasmeeRetries < 3
+            ) {
+                tasmeeRetries++
+                tasmeeStart = tasmeeMatched
+                listenTasmee()
+            } else {
+                tasmeeSpoken = "توقف الاستماع، اضغط متابعة"
+            }
+        } else if (!tasmeeOn) {
+            lastHeard = "ما سمعتك، اضغط الميكروفون وحاول مرة ثانية"
+        }
+    }
+
     DisposableEffect(recognizer) {
         recognizer.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) { listening = true }
@@ -301,15 +436,19 @@ fun AppScreen(player: ExoPlayer) {
             override fun onEndOfSpeech() { listening = false }
             override fun onError(error: Int) {
                 listening = false
-                lastHeard = "ما سمعتك، اضغط الميكروفون وحاول مرة ثانية"
+                onSpeechError(error)
             }
             override fun onResults(results: Bundle?) {
                 listening = false
-                val options = results
-                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                if (!options.isNullOrEmpty()) onCommand(options)
+                val options = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                if (!options.isNullOrEmpty()) onFinal(options)
             }
-            override fun onPartialResults(partialResults: Bundle?) {}
+            override fun onPartialResults(partialResults: Bundle?) {
+                val text = partialResults
+                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    ?.firstOrNull()
+                if (!text.isNullOrBlank()) onPartial(text)
+            }
             override fun onEvent(eventType: Int, params: Bundle?) {}
         })
         onDispose { recognizer.destroy() }
@@ -317,29 +456,34 @@ fun AppScreen(player: ExoPlayer) {
 
     fun startListening() {
         if (player.isPlaying) player.volume = 0.2f
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ar-SA")
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ar-SA")
-            putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, "ar-SA")
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
-        }
-        recognizer.startListening(intent)
+        recognizer.startListening(listenIntent(partial = false))
     }
 
     LaunchedEffect(listening) { if (!listening) player.volume = 1f }
 
+    var pendingTasmee by remember { mutableStateOf(false) }
     val micPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) startListening()
-        else lastHeard = "لازم تسمح للتطبيق باستخدام الميكروفون"
+        if (!granted) lastHeard = "لازم تسمح للتطبيق باستخدام الميكروفون"
+        else if (pendingTasmee) startTasmee()
+        else startListening()
+        pendingTasmee = false
     }
 
+    fun hasMic() = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+        PackageManager.PERMISSION_GRANTED
+
     fun onMicClick() {
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
-            PackageManager.PERMISSION_GRANTED
-        ) startListening() else micPermission.launch(Manifest.permission.RECORD_AUDIO)
+        if (hasMic()) startListening() else micPermission.launch(Manifest.permission.RECORD_AUDIO)
+    }
+
+    fun onTasmeeClick() {
+        if (tasmeeOn) { endTasmee(); return }
+        if (hasMic()) startTasmee() else {
+            pendingTasmee = true
+            micPermission.launch(Manifest.permission.RECORD_AUDIO)
+        }
     }
 
     Column(
@@ -351,7 +495,7 @@ fun AppScreen(player: ExoPlayer) {
     ) {
         // الرأس: اختيار السورة + زر المشاركة
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(Modifier.weight(1f)) {
@@ -367,12 +511,7 @@ fun AppScreen(player: ExoPlayer) {
                             text = { Text("${arabicDigits(s.number)}. ${s.name}") },
                             onClick = {
                                 surahMenu = false
-                                if (s != surah) {
-                                    stopPlaying()
-                                    surah = s
-                                    fromText = "1"
-                                    toText = minOf(5, s.ayahCount).toString()
-                                }
+                                changeSurah(s)
                             }
                         )
                     }
@@ -385,7 +524,7 @@ fun AppScreen(player: ExoPlayer) {
             ) { Text("مشاركة", fontWeight = FontWeight.Bold) }
         }
 
-        // صندوق الآيات مع التكبير والتصغير
+        // صندوق الآيات
         Column(
             Modifier
                 .weight(1f)
@@ -394,17 +533,39 @@ fun AppScreen(player: ExoPlayer) {
                 .background(Paper)
                 .border(1.dp, Color(0xFFE8DDBE), RoundedCornerShape(20.dp))
         ) {
+            // أدوات: تكبير، تصغير، تجويد، تسميع
             Row(
-                Modifier.fillMaxWidth().padding(10.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 ZoomButton("+", Yellow) { fontSize = (fontSize + 4f).coerceAtMost(72f) }
                 ZoomButton("−", Color(0xFFF1E9D2)) { fontSize = (fontSize - 4f).coerceAtLeast(14f) }
+                Text("${arabicDigits((fontSize / 26f * 100).toInt())}٪", color = Muted, fontSize = 13.sp)
                 Spacer(Modifier.weight(1f))
-                Text("الحجم ${arabicDigits((fontSize / 26f * 100).toInt())}٪", color = Muted, fontSize = 14.sp)
+                ToggleChip("تجويد", tajweed) { tajweed = !tajweed }
+                ToggleChip(if (tasmeeOn) "إنهاء التسميع" else "تسميع", tasmeeOn) { onTasmeeClick() }
+            }
+            if (tajweed && !tasmeeOn) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 10.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    tajweedLegend.forEach { k ->
+                        val r = tajweedRules.getValue(k)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(10.dp).clip(CircleShape).background(r.color))
+                            Spacer(Modifier.width(4.dp))
+                            Text(r.name, fontSize = 12.sp, color = Muted)
+                        }
+                    }
+                }
             }
             HorizontalDivider(color = Color(0xFFEFE6CC))
+
             Box(
                 Modifier
                     .fillMaxSize()
@@ -422,7 +583,7 @@ fun AppScreen(player: ExoPlayer) {
                         }
                     }
                     .verticalScroll(rememberScrollState())
-                    .padding(16.dp),
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
                 contentAlignment = Alignment.TopCenter
             ) {
                 when {
@@ -431,33 +592,41 @@ fun AppScreen(player: ExoPlayer) {
                         Text("تعذر تحميل السورة. تأكد من الإنترنت.", color = Ink)
                         TextButton(onClick = { reloadKey++ }) { Text("إعادة المحاولة", color = Muted) }
                     }
-                    else -> {
-                        val text = buildAnnotatedString {
-                            ayat.forEachIndexed { i, t ->
-                                val n = i + 1
-                                val style = when {
-                                    n == currentAyah -> SpanStyle(background = Highlight, color = Ink)
-                                    whole || n in from..to -> SpanStyle(color = Ink)
-                                    else -> SpanStyle(color = Faded)
-                                }
-                                withStyle(style) { append(t) }
-                                withStyle(SpanStyle(color = Color(0xFFB08A10))) {
-                                    append(" ﴿${arabicDigits(n)}﴾ ")
-                                }
-                            }
+                    else -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        SurahHeader(surah.name)
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            BASMALA,
+                            fontFamily = QuranFont,
+                            fontSize = (fontSize * 1.05f).sp,
+                            lineHeight = (fontSize * 2f).sp,
+                            color = Ink,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (currentAyah == 0) Highlight else Color.Transparent)
+                                .padding(horizontal = 8.dp)
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        val body = if (tasmeeOn) {
+                            tasmeeText(tasmeeWords, tasmeeMatched, tasmeeErrorAt)
+                        } else {
+                            ayatText(ayat, from, to, whole, currentAyah, tajweed)
                         }
                         Text(
-                            text,
+                            body,
+                            fontFamily = QuranFont,
                             fontSize = fontSize.sp,
-                            lineHeight = (fontSize * 2f).sp,
-                            textAlign = TextAlign.Center
+                            lineHeight = (fontSize * 2.1f).sp,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
                 }
             }
         }
 
-        // لوحة التشغيل
+        // لوحة التحكم
         Column(
             Modifier
                 .fillMaxWidth()
@@ -467,114 +636,275 @@ fun AppScreen(player: ExoPlayer) {
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // اختيار القارئ
-            Row(
-                Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                reciters.forEach { r ->
-                    val selected = r == reciter
-                    Box(
-                        Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (selected) Yellow else PanelSoft)
-                            .clickableNoRipple {
-                                if (r != reciter) {
-                                    stopPlaying()
-                                    reciter = r
+            if (tasmeeOn) {
+                TasmeePanel(
+                    words = tasmeeWords,
+                    matched = tasmeeMatched,
+                    errorAt = tasmeeErrorAt,
+                    wrong = tasmeeWrong,
+                    spoken = tasmeeSpoken,
+                    listening = listening,
+                    from = from, to = to,
+                    onContinue = { continueTasmee() },
+                    onRestart = { startTasmee() },
+                    onEnd = { endTasmee() }
+                )
+            } else {
+                // اختيار القارئ
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    reciters.forEach { r ->
+                        val selected = r == reciter
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (selected) Yellow else PanelSoft)
+                                .clickable {
+                                    if (r != reciter) {
+                                        stopPlaying()
+                                        reciter = r
+                                    }
                                 }
-                            }
-                            .padding(horizontal = 14.dp, vertical = 10.dp)
-                    ) {
-                        Text(r.name, color = if (selected) Ink else PanelText, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                        ) {
+                            Text(r.name, color = if (selected) Ink else PanelText, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        }
                     }
                 }
-            }
 
-            // من آية / إلى آية
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AyahField("من آية", fromText, !whole, Modifier.weight(1f)) { fromText = it }
-                AyahField("إلى آية", toText, !whole, Modifier.weight(1f)) { toText = it }
-            }
-            if (whole) {
-                Text(
-                    "هذا القارئ يقرأ السورة كاملة، والتكرار يعيد السورة كلها",
-                    color = PanelMuted, fontSize = 13.sp
-                )
-            }
-
-            // تكرار بلا توقف + زد الآية التالية
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = {
-                        loop = !loop
-                        player.repeatMode = if (loop) Player.REPEAT_MODE_ALL else Player.REPEAT_MODE_OFF
-                    },
-                    modifier = Modifier.weight(1f).height(50.dp),
-                    shape = RoundedCornerShape(14.dp),
-                    border = androidx.compose.foundation.BorderStroke(2.dp, Yellow),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (loop) Yellow else Color.Transparent,
-                        contentColor = if (loop) Ink else Yellow
-                    )
-                ) { Text(if (loop) "التكرار شغّال" else "تكرار", fontWeight = FontWeight.ExtraBold) }
-
-                Button(
-                    onClick = { addNextAyah() },
-                    enabled = !whole,
-                    modifier = Modifier.weight(1f).height(50.dp),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = PanelSoft, contentColor = PanelText)
-                ) { Text("+ زِد الآية التالية", fontWeight = FontWeight.Bold) }
-            }
-
-            if (lastHeard.isNotEmpty()) {
-                Text("سمعت: $lastHeard", color = PanelMuted, fontSize = 13.sp)
-            }
-
-            // الحالة + أزرار التشغيل
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier
-                        .size(52.dp)
-                        .clip(CircleShape)
-                        .background(if (listening) Yellow else PanelSoft)
-                        .clickableNoRipple { onMicClick() },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("🎤", fontSize = 22.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AyahField("من آية", fromText, !whole, Modifier.weight(1f)) { fromText = it }
+                    AyahField("إلى آية", toText, !whole, Modifier.weight(1f)) { toText = it }
                 }
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    when {
-                        playError -> "تعذر التشغيل، تأكد من الإنترنت"
-                        whole && loop -> "يكرر السورة كاملة حتى توقفه"
-                        whole -> "يقرأ السورة كاملة مرة واحدة"
-                        loop -> "يكرر ${arabicDigits(from)}–${arabicDigits(to)} حتى توقفه"
-                        else -> "يقرأ ${arabicDigits(from)}–${arabicDigits(to)} مرة واحدة"
-                    },
-                    color = PanelMuted, fontSize = 13.sp, modifier = Modifier.weight(1f)
-                )
-                Box(
-                    Modifier.size(46.dp).clip(CircleShape).background(PanelSoft).clickableNoRipple { stopPlaying() },
-                    contentAlignment = Alignment.Center
-                ) { Text("■", color = PanelText, fontSize = 18.sp) }
-                Spacer(Modifier.width(10.dp))
-                Box(
-                    Modifier.size(62.dp).clip(CircleShape).background(Yellow).clickableNoRipple { onPlayPause() },
-                    contentAlignment = Alignment.Center
-                ) { Text(if (isPlaying) "❚❚" else "▶", color = Ink, fontSize = 22.sp, fontWeight = FontWeight.Bold) }
+                if (whole) {
+                    Text("هذا القارئ يقرأ السورة كاملة، والتكرار يعيد السورة كلها", color = PanelMuted, fontSize = 13.sp)
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            loop = !loop
+                            player.repeatMode = if (loop) Player.REPEAT_MODE_ALL else Player.REPEAT_MODE_OFF
+                        },
+                        modifier = Modifier.weight(1f).height(50.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(2.dp, Yellow),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (loop) Yellow else Color.Transparent,
+                            contentColor = if (loop) Ink else Yellow
+                        )
+                    ) { Text(if (loop) "التكرار شغّال" else "تكرار", fontWeight = FontWeight.ExtraBold) }
+
+                    Button(
+                        onClick = { addNextAyah() },
+                        enabled = !whole,
+                        modifier = Modifier.weight(1f).height(50.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = PanelSoft, contentColor = PanelText)
+                    ) { Text("+ زِد الآية التالية", fontWeight = FontWeight.Bold) }
+                }
+
+                if (lastHeard.isNotEmpty()) {
+                    Text("سمعت: $lastHeard", color = PanelMuted, fontSize = 13.sp)
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier
+                            .size(52.dp)
+                            .clip(CircleShape)
+                            .background(if (listening) Yellow else PanelSoft)
+                            .clickable { onMicClick() },
+                        contentAlignment = Alignment.Center
+                    ) { Text("🎤", fontSize = 22.sp) }
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        when {
+                            playError -> "تعذر التشغيل، تأكد من الإنترنت"
+                            whole && loop -> "يكرر السورة كاملة حتى توقفه"
+                            whole -> "يقرأ السورة كاملة مرة واحدة"
+                            loop -> "يكرر ${arabicDigits(from)}–${arabicDigits(to)} حتى توقفه"
+                            else -> "يقرأ ${arabicDigits(from)}–${arabicDigits(to)} مرة واحدة"
+                        },
+                        color = PanelMuted, fontSize = 13.sp, modifier = Modifier.weight(1f)
+                    )
+                    Box(
+                        Modifier.size(46.dp).clip(CircleShape).background(PanelSoft).clickable { stopPlaying() },
+                        contentAlignment = Alignment.Center
+                    ) { Text("■", color = PanelText, fontSize = 18.sp) }
+                    Spacer(Modifier.width(10.dp))
+                    Box(
+                        Modifier.size(62.dp).clip(CircleShape).background(Yellow).clickable { onPlayPause() },
+                        contentAlignment = Alignment.Center
+                    ) { Text(if (isPlaying) "❚❚" else "▶", color = Ink, fontSize = 22.sp, fontWeight = FontWeight.Bold) }
+                }
             }
         }
     }
 }
 
+// نص الآيات: عادي أو ملوّن بالتجويد، والآية اللي تنقرأ بالأخضر
+fun ayatText(
+    ayat: List<Ayah>, from: Int, to: Int, whole: Boolean, current: Int, tajweed: Boolean
+): AnnotatedString = buildAnnotatedString {
+    ayat.forEach { a ->
+        val inRange = whole || a.number in from..to
+        val bg = if (a.number == current) Highlight else Color.Unspecified
+        if (tajweed && a.tajweed.isNotEmpty()) {
+            withStyle(SpanStyle(background = bg)) {
+                a.tajweed.forEach { s ->
+                    val base = s.rule?.let { tajweedRules[it]?.color } ?: Ink
+                    val c = if (inRange) base else base.copy(alpha = 0.4f)
+                    withStyle(SpanStyle(color = c)) { append(s.text) }
+                }
+            }
+        } else {
+            withStyle(SpanStyle(background = bg, color = if (inRange) Ink else Faded)) { append(a.text) }
+        }
+        withStyle(SpanStyle(color = Gold)) { append(" ﴿${arabicDigits(a.number)}﴾ ") }
+    }
+}
+
+// نص التسميع: يظهر بس اللي قلته صح، والغلط بالأحمر
+fun tasmeeText(words: List<TWord>, matched: Int, errorAt: Int?): AnnotatedString = buildAnnotatedString {
+    val shown = if (errorAt != null) errorAt + 1 else matched
+    for (i in 0 until minOf(shown, words.size)) {
+        val w = words[i]
+        val color = if (i == errorAt) Wrong else Correct
+        withStyle(SpanStyle(color = color)) { append(w.display) }
+        val lastOfAyah = i == words.size - 1 || words[i + 1].ayah != w.ayah
+        if (lastOfAyah && i != errorAt) {
+            withStyle(SpanStyle(color = Gold)) { append(" ﴿${arabicDigits(w.ayah)}﴾ ") }
+        } else {
+            append(" ")
+        }
+    }
+    if (shown == 0) withStyle(SpanStyle(color = Faded)) { append("ابدأ القراءة…") }
+}
+
+// رأس السورة المزخرف
+@Composable
+fun SurahHeader(name: String) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(58.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(Brush.horizontalGradient(listOf(Color(0xFFD9C79C), Color(0xFFF3E9CF), Color(0xFFD9C79C))))
+            .border(2.dp, Frame, RoundedCornerShape(10.dp))
+            .padding(5.dp)
+            .border(1.dp, Color(0xFFE9DDBB), RoundedCornerShape(7.dp)),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("۞", fontFamily = QuranFont, fontSize = 22.sp, color = Color(0xFF9C7F43))
+            Spacer(Modifier.weight(1f))
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(Paper)
+                    .border(1.dp, Frame, RoundedCornerShape(50))
+                    .padding(horizontal = 26.dp, vertical = 2.dp)
+            ) {
+                Text("سُورَةُ $name", fontFamily = QuranFont, fontSize = 22.sp, color = Ink)
+            }
+            Spacer(Modifier.weight(1f))
+            Text("۞", fontFamily = QuranFont, fontSize = 22.sp, color = Color(0xFF9C7F43))
+        }
+    }
+}
+
+@Composable
+fun TasmeePanel(
+    words: List<TWord>,
+    matched: Int,
+    errorAt: Int?,
+    wrong: String,
+    spoken: String,
+    listening: Boolean,
+    from: Int,
+    to: Int,
+    onContinue: () -> Unit,
+    onRestart: () -> Unit,
+    onEnd: () -> Unit
+) {
+    val done = errorAt == null && words.isNotEmpty() && matched >= words.size
+    Text(
+        "تسميع من آية ${arabicDigits(from)} إلى ${arabicDigits(to)}",
+        color = Yellow, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp
+    )
+    LinearProgressIndicator(
+        progress = { if (words.isEmpty()) 0f else matched.toFloat() / words.size },
+        modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+        color = Highlight,
+        trackColor = PanelSoft
+    )
+    when {
+        errorAt != null -> {
+            Text("وقفت: فيه خطأ", color = Color(0xFFFF8A80), fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            Text("قلت: $wrong", color = PanelText, fontSize = 15.sp)
+            Text(
+                "الصحيح: ${words[errorAt].display}",
+                color = Highlight, fontFamily = QuranFont, fontSize = 20.sp
+            )
+        }
+        done -> Text("أحسنت! سمّعت المقطع كامل بدون خطأ", color = Highlight, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+        else -> Text(
+            if (listening) "أسمعك… اقرأ من حفظك" else "جاري التجهيز…",
+            color = PanelMuted, fontSize = 14.sp
+        )
+    }
+    if (spoken.isNotEmpty() && errorAt == null && !done) {
+        Text("سمعت: $spoken", color = PanelMuted, fontSize = 13.sp)
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (errorAt != null || (!listening && !done)) {
+            Button(
+                onClick = onContinue,
+                modifier = Modifier.weight(1f).height(48.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Yellow, contentColor = Ink)
+            ) { Text("متابعة", fontWeight = FontWeight.ExtraBold) }
+        }
+        Button(
+            onClick = onRestart,
+            modifier = Modifier.weight(1f).height(48.dp),
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = PanelSoft, contentColor = PanelText)
+        ) { Text("من البداية", fontWeight = FontWeight.Bold) }
+        Button(
+            onClick = onEnd,
+            modifier = Modifier.weight(1f).height(48.dp),
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = PanelSoft, contentColor = PanelText)
+        ) { Text("إنهاء", fontWeight = FontWeight.Bold) }
+    }
+}
+
+@Composable
+fun ToggleChip(label: String, on: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .height(40.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (on) Yellow else Color(0xFFF1E9D2))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp),
+        contentAlignment = Alignment.Center
+    ) { Text(label, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Ink) }
+}
+
 @Composable
 fun ZoomButton(label: String, bg: Color, onClick: () -> Unit) {
     Box(
-        Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(bg).clickableNoRipple(onClick),
+        Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(bg).clickable(onClick = onClick),
         contentAlignment = Alignment.Center
-    ) { Text(label, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = Ink) }
+    ) { Text(label, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = Ink) }
 }
 
 @Composable
@@ -596,6 +926,3 @@ fun AyahField(label: String, value: String, enabled: Boolean, modifier: Modifier
         )
     )
 }
-
-fun Modifier.clickableNoRipple(onClick: () -> Unit): Modifier =
-    this.clickable(onClick = onClick)
