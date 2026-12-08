@@ -192,8 +192,8 @@ fun AppScreen(player: ExoPlayer) {
     val whole = reciter.surahServer != null
     val rangeKey = "${reciter.name}|${surah.number}|$from|$to"
 
-    fun ayahItem(n: Int): MediaItem =
-        MediaItem.Builder().setUri(ayahUrl(reciter, surah.number, n)).setMediaId(n.toString()).build()
+    fun ayahItem(n: Int, r: Reciter = reciter, s: Surah = surah): MediaItem =
+        MediaItem.Builder().setUri(ayahUrl(r, s.number, n)).setMediaId(n.toString()).build()
 
     fun stopPlaying() {
         player.stop()
@@ -202,25 +202,28 @@ fun AppScreen(player: ExoPlayer) {
         currentAyah = -1
     }
 
-    fun startPlaying() {
+    // نمرر القيم مباشرة عشان الأمر الصوتي يقدر يغيّر السورة والقارئ والمقطع ويشغّل في نفس اللحظة
+    fun startPlaying(
+        r: Reciter = reciter, s: Surah = surah, f: Int = from, t: Int = to, repeat: Boolean = loop
+    ) {
         playError = false
-        val server = reciter.surahServer
+        val server = r.surahServer
         val items = if (server != null) {
-            listOf(MediaItem.Builder().setUri(surahUrl(server, surah.number)).setMediaId("-1").build())
+            listOf(MediaItem.Builder().setUri(surahUrl(server, s.number)).setMediaId("-1").build())
         } else {
             val list = mutableListOf<MediaItem>()
-            if (from == 1) {
+            if (f == 1) {
                 // البسملة قبل الآية الأولى
-                list += MediaItem.Builder().setUri(ayahUrl(reciter, 1, 1)).setMediaId("0").build()
+                list += MediaItem.Builder().setUri(ayahUrl(r, 1, 1)).setMediaId("0").build()
             }
-            (from..to).forEach { list += ayahItem(it) }
+            (f..t).forEach { list += ayahItem(it, r, s) }
             list
         }
         player.setMediaItems(items)
-        player.repeatMode = if (loop) Player.REPEAT_MODE_ALL else Player.REPEAT_MODE_OFF
+        player.repeatMode = if (repeat) Player.REPEAT_MODE_ALL else Player.REPEAT_MODE_OFF
         player.prepare()
         player.play()
-        playingKey = rangeKey
+        playingKey = "${r.name}|${s.number}|$f|$t"
     }
 
     fun addNextAyah() {
@@ -272,11 +275,11 @@ fun AppScreen(player: ExoPlayer) {
         recognizer.startListening(listenIntent(partial = true))
     }
 
-    fun startTasmee() {
+    fun startTasmee(f: Int = from, t: Int = to) {
         if (ayat.isEmpty()) return
         recognizer.cancel()
         stopPlaying()
-        tasmeeWords = ayat.filter { it.number in from..to }.flatMap { a ->
+        tasmeeWords = ayat.filter { it.number in f..t }.flatMap { a ->
             a.text.split(Regex("\\s+"))
                 .map { TWord(a.number, it, quranKey(it)) }
                 .filter { it.key.isNotEmpty() }
@@ -334,77 +337,71 @@ fun AppScreen(player: ExoPlayer) {
     }
 
     // ===== الأوامر الصوتية =====
-    // يرجع true إذا فهم الأمر
+    // جملة وحدة ممكن فيها أكثر من أمر، ننفذها كلها مع بعض
+    fun applyCommand(c: VoiceCommand) {
+        val newSurah = c.surah ?: surah
+        val surahChanged = newSurah != surah
+        var newReciter = reciter
+        c.reciterIndex?.let { newReciter = reciters[it] }
+        if (c.nextReciter) newReciter = reciters[(reciters.indexOf(reciter) + 1) % reciters.size]
+        val reciterChanged = newReciter != reciter
+
+        // المقطع: اللي قاله، أو السورة كاملة إذا غيّر السورة بدون ما يحدد
+        var f = from
+        var t = to
+        when {
+            c.hasRange -> { f = c.from ?: 1; t = c.to ?: f }
+            surahChanged -> { f = 1; t = newSurah.ayahCount }
+        }
+        if (c.addAyah && t < newSurah.ayahCount) t++
+        val rangeChanged = f != from || t != to
+
+        val newLoop = c.loop ?: loop
+
+        if (surahChanged || reciterChanged) stopPlaying()
+        if (surahChanged) {
+            tasmeeOn = false
+            surah = newSurah
+        }
+        reciter = newReciter
+        fromText = f.toString()
+        toText = t.toString()
+        loop = newLoop
+        player.repeatMode = if (newLoop) Player.REPEAT_MODE_ALL else Player.REPEAT_MODE_OFF
+        c.tajweed?.let { tajweed = it }
+        if (c.zoom > 0) fontSize = (fontSize + 6f).coerceAtMost(72f)
+        if (c.zoom < 0) fontSize = (fontSize - 6f).coerceAtLeast(14f)
+
+        when {
+            c.tasmee -> {
+                if (!surahChanged) startTasmee(f, t)
+                else lastHeard = "اختار السورة أول، بعدين قل تسميع"
+            }
+            c.pause -> player.pause()
+            // تشغيل إذا طلب، أو إذا غيّر السورة أو القارئ أو المقطع، أو طلب التكرار
+            c.play || surahChanged || reciterChanged || (rangeChanged && !c.addAyah) || c.loop == true ->
+                startPlaying(newReciter, newSurah, f, t, newLoop)
+            c.addAyah && playingKey.isNotEmpty() -> {
+                // نضيف الآية للتشغيل الحالي بدون ما نوقفه
+                player.addMediaItem(ayahItem(t, newReciter, newSurah))
+                playingKey = "${newReciter.name}|${newSurah.number}|$f|$t"
+            }
+        }
+    }
+
     fun handleCommand(raw: String): Boolean {
-        val t = wordsToDigits(normalizeArabic(raw))
-        fun has(vararg words: String) = words.any { t.contains(it) }
-
-        // التجويد والتسميع
-        if (has("تجويد")) {
-            tajweed = !has("بدون", "وقف", "الغ", "طف", "شيل", "بلاش")
-            return true
-        }
-        if (has("تسميع", "اختبرني", "سمع لي")) {
-            startTasmee(); return true
-        }
-
-        // اختيار سورة: "سورة الناس" أو "افتح الفلق"
-        val surahMatch = juzAmma
-            .filter { t.contains(normalizeArabic(it.name).removePrefix("ال")) }
-            .maxByOrNull { it.name.length }
-        if (surahMatch != null && (has("سوره", "افتح", "روح", "ودني") || t.trim().length <= 10)) {
-            changeSurah(surahMatch)
-            return true
-        }
-
-        // من آية كذا إلى آية كذا
-        var rangeSet = false
-        Regex("من\\s*(?:الايه|ايه|ايات)?\\s*(?:رقم)?\\s*(\\d+)").find(t)?.let {
-            fromText = it.groupValues[1]; rangeSet = true
-        }
-        Regex("(?:الي|لين|لحد|لغايه|حتي)\\s*(?:الايه|ايه)?\\s*(?:رقم)?\\s*(\\d+)").find(t)?.let {
-            toText = it.groupValues[1]; rangeSet = true
-        }
-
-        val handled = when {
-            has("بصفر", "بصفار") -> { stopPlaying(); reciter = reciters[1]; true }
-            has("حذيفي", "حذافي") -> { stopPlaying(); reciter = reciters[2]; true }
-            has("صبحي", "اسلام") -> { stopPlaying(); reciter = reciters[0]; true }
-            has("قارئ", "القاري", "قاري", "الشيخ", "شيخ ثاني") -> {
-                stopPlaying()
-                reciter = reciters[(reciters.indexOf(reciter) + 1) % reciters.size]
-                true
-            }
-            has("تكرار", "كرر", "عيد") && has("وقف", "بطل", "الغ", "شيل", "طف", "سكر", "بلاش") -> {
-                loop = false
-                player.repeatMode = Player.REPEAT_MODE_OFF
-                true
-            }
-            has("زد", "زيد", "زود", "زودني", "زيدني", "اضف", "ضيف", "بعدها", "التاليه", "الجايه") -> {
-                addNextAyah(); true
-            }
-            has("كرر", "تكرار", "عيد", "اعد", "عاود", "رجع") -> {
-                loop = true
-                player.repeatMode = Player.REPEAT_MODE_ALL
-                if (!isPlaying) startPlaying()
-                true
-            }
-            has("وقف", "ايقاف", "اسكت", "خلاص", "استني", "اصبر", "ستوب", "بطل") ||
-                t.split(" ").any { it == "بس" || it == "قف" } -> {
-                player.pause(); true
-            }
-            has("كبر", "كبير", "اكبر", "وضح") -> { fontSize = (fontSize + 6f).coerceAtMost(72f); true }
-            has("صغر", "صغير", "اصغر") -> { fontSize = (fontSize - 6f).coerceAtLeast(14f); true }
-            has("شغل", "ابدا", "اقرا", "كمل", "واصل", "يلا", "تابع", "سمعني") -> { startPlaying(); true }
-            else -> false
-        }
-        if (rangeSet && !handled && isPlaying) startPlaying()
-        return handled || rangeSet
+        val c = parseVoiceCommand(raw, surah)
+        if (!c.understood) return false
+        lastHeard = "فهمت: " + describeCommand(c)
+        applyCommand(c)
+        return true
     }
 
     fun onCommandResults(options: List<String>) {
-        val understood = options.firstOrNull { handleCommand(it) }
-        lastHeard = understood ?: "ما فهمت: ${options.firstOrNull() ?: ""}"
+        // نجرب كل الاحتمالات اللي سمعها الجوال، ونأخذ أول وحدة مفهومة
+        if (options.none { handleCommand(it) }) {
+            lastHeard = "ما فهمت: ${options.firstOrNull() ?: ""}"
+        }
     }
 
     // نربط مستمع الصوت بآخر نسخة من الدوال
@@ -742,7 +739,7 @@ fun AppScreen(player: ExoPlayer) {
                 }
 
                 if (lastHeard.isNotEmpty()) {
-                    Text("سمعت: $lastHeard", color = PanelMuted, fontSize = 13.sp)
+                    Text(lastHeard, color = PanelMuted, fontSize = 13.sp)
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {

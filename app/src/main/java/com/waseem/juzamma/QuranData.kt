@@ -23,7 +23,9 @@ data class Ayah(val number: Int, val text: String, val tajweed: List<Seg>)
 val reciters = listOf(
     Reciter("إسلام صبحي", "", "https://cdn.mp3quran.net/audio/islam-sobhi/r1/"),
     Reciter("عبد الله بصفر", "Abdullah_Basfar_192kbps"),
-    Reciter("علي الحذيفي", "Hudhaify_128kbps")
+    Reciter("علي الحذيفي", "Hudhaify_128kbps"),
+    // الحصري المعلّم: تلاوة تعليمية بتجويد واضح ومتأنٍّ
+    Reciter("الحصري المعلّم", "Husary_Muallim_128kbps")
 )
 
 // سور جزء عم من النبأ إلى الناس
@@ -245,21 +247,26 @@ private val teens = mapOf(
 fun wordsToDigits(text: String): String {
     val words = text.split(Regex("\\s+")).filter { it.isNotEmpty() }
     val out = mutableListOf<String>()
+    // الكلمة نفسها، أو بدون "و" أو "ل" في أولها
+    fun forms(w: String) = listOf(w, w.removePrefix("و"), w.removePrefix("ل"), w.removePrefix("لل"))
+    fun unitOf(w: String) = forms(w).firstNotNullOfOrNull { units[it] }
+    fun tenOf(w: String) = forms(w).firstNotNullOfOrNull { tens[it] }
+    fun teenOf(w: String) = forms(w).firstNotNullOfOrNull { teens[it] }
     var i = 0
-    fun tenOf(w: String) = tens[w] ?: tens[w.removePrefix("و")]
     while (i < words.size) {
         val w = words[i]
         val next = words.getOrNull(i + 1)
+        val u = unitOf(w)
         when {
-            teens[w] != null -> { out += teens[w].toString(); i++ }
+            teenOf(w) != null -> { out += teenOf(w).toString(); i++ }
             tenOf(w) != null -> { out += tenOf(w).toString(); i++ }
-            units[w] != null && next != null && tenOf(next) != null -> {
-                out += (units[w]!! + tenOf(next)!!).toString(); i += 2
+            u != null && next != null && tenOf(next) != null -> {
+                out += (u + tenOf(next)!!).toString(); i += 2       // خمسه وعشرين
             }
-            units[w] != null && next != null && (next == "عشر" || next == "عشره") && units[w]!! < 10 -> {
-                out += (units[w]!! + 10).toString(); i += 2
+            u != null && u < 10 && (next == "عشر" || next == "عشره") -> {
+                out += (u + 10).toString(); i += 2                 // خمسه عشر
             }
-            units[w] != null -> { out += units[w].toString(); i++ }
+            u != null -> { out += u.toString(); i++ }
             else -> { out += w; i++ }
         }
     }

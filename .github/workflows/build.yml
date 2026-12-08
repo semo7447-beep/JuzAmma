@@ -23,6 +23,9 @@ jobs:
         with:
           gradle-version: '8.9'
 
+      - name: Test voice commands
+        run: gradle testDebugUnitTest --stacktrace
+
       - name: Build
         run: gradle assembleDebug --stacktrace
 

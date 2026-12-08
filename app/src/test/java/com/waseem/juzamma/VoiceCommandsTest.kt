@@ -1,0 +1,99 @@
+package com.waseem.juzamma
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class VoiceCommandsTest {
+    private val mutaffifin = juzAmma.first { it.number == 83 }
+    private fun p(s: String) = parseVoiceCommand(s, mutaffifin)
+
+    @Test fun surahRangeAndReciterTogether() {
+        val c = p("سورة الناس آية 1 و 2 والقارئ بصفر")
+        assertEquals(114, c.surah?.number)
+        assertEquals(1, c.from); assertEquals(2, c.to)
+        assertEquals(1, c.reciterIndex)
+    }
+
+    @Test fun surahRangeAndReciterWordsAndPicture() {
+        val c = p("صورة الفلق من آية واحد إلى ثلاثة إسلام صبحي")
+        assertEquals(113, c.surah?.number)
+        assertEquals(1, c.from); assertEquals(3, c.to)
+        assertEquals(0, c.reciterIndex)
+    }
+
+    @Test fun wholeSurah() {
+        val c = p("اقرأ لي سورة الناس كاملة")
+        assertEquals(114, c.surah?.number)
+        assertEquals(1, c.from); assertEquals(6, c.to)
+        assertTrue(c.play)
+    }
+
+    @Test fun firstHalf() {
+        val c = p("اقرا لي سورة النبأ نصها")
+        assertEquals(78, c.surah?.number)
+        assertEquals(1, c.from); assertEquals(20, c.to)
+    }
+
+    @Test fun secondHalf() {
+        val c = p("اقرأ النص الثاني من سورة النبأ")
+        assertEquals(78, c.surah?.number)
+        assertEquals(21, c.from); assertEquals(40, c.to)
+    }
+
+    @Test fun halfOfCurrentSurah() {
+        val c = p("اقرأ نص السورة")
+        assertNull(c.surah)
+        assertEquals(1, c.from); assertEquals(18, c.to)
+    }
+
+    @Test fun fromToWords() {
+        val c = p("من الآية خمسة إلى خمسة وعشرين")
+        assertEquals(5, c.from); assertEquals(25, c.to)
+    }
+
+    @Test fun singleAyah() {
+        val c = p("الآية ثلاثة")
+        assertEquals(3, c.from); assertEquals(3, c.to)
+    }
+
+    @Test fun loopOnOff() {
+        assertEquals(true, p("كرر").loop)
+        val off = p("وقف التكرار")
+        assertEquals(false, off.loop)
+        assertFalse(off.pause)
+    }
+
+    @Test fun tajweedDoesNotPlay() {
+        val c = p("شغل التجويد")
+        assertEquals(true, c.tajweed)
+        assertFalse(c.play)
+        assertEquals(false, p("وقف التجويد").tajweed)
+    }
+
+    @Test fun nextReciter() {
+        val c = p("غير القارئ")
+        assertTrue(c.nextReciter)
+        assertFalse(c.addAyah)
+    }
+
+    @Test fun addAyah() {
+        assertTrue(p("زد آية").addAyah)
+        assertTrue(p("زيدني الآية اللي بعدها").addAyah)
+    }
+
+    @Test fun pauseAndHudhaify() {
+        assertTrue(p("وقف").pause)
+        assertEquals(2, p("الحذيفي").reciterIndex)
+    }
+
+    @Test fun husaryTeacher() {
+        assertEquals(3, p("الحصري المعلم").reciterIndex)
+    }
+
+    @Test fun nonsenseNotUnderstood() {
+        assertFalse(p("كيف حالك").understood)
+    }
+}
