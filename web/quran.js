@@ -1,0 +1,271 @@
+// ===== بيانات جزء عم والأدوات المشتركة (نفس منطق تطبيق الأندرويد) =====
+
+const JUZ_AMMA = [
+  [78,"النبأ",40],[79,"النازعات",46],[80,"عبس",42],[81,"التكوير",29],[82,"الانفطار",19],[83,"المطففين",36],
+  [84,"الانشقاق",25],[85,"البروج",22],[86,"الطارق",17],[87,"الأعلى",19],[88,"الغاشية",26],[89,"الفجر",30],
+  [90,"البلد",20],[91,"الشمس",15],[92,"الليل",21],[93,"الضحى",11],[94,"الشرح",8],[95,"التين",8],
+  [96,"العلق",19],[97,"القدر",5],[98,"البينة",8],[99,"الزلزلة",8],[100,"العاديات",11],[101,"القارعة",11],
+  [102,"التكاثر",8],[103,"العصر",3],[104,"الهمزة",9],[105,"الفيل",5],[106,"قريش",4],[107,"الماعون",7],
+  [108,"الكوثر",3],[109,"الكافرون",6],[110,"النصر",3],[111,"المسد",5],[112,"الإخلاص",4],[113,"الفلق",5],
+  [114,"الناس",6]
+].map(([number, name, count]) => ({ number, name, count }));
+
+const RECITERS = [
+  { name: "إسلام صبحي", folder: "", surahServer: "https://cdn.mp3quran.net/audio/islam-sobhi/r1/" },
+  { name: "عبد الله بصفر", folder: "Abdullah_Basfar_192kbps" },
+  { name: "علي الحذيفي", folder: "Hudhaify_128kbps" },
+  { name: "الحصري المعلّم", folder: "Husary_Muallim_128kbps" }
+];
+
+const BASMALA = "بِسۡمِ ٱللَّهِ ٱلرَّحۡمَٰنِ ٱلرَّحِيمِ";
+const pad3 = n => String(n).padStart(3, "0");
+const ayahUrl = (r, s, a) => `https://everyayah.com/data/${r.folder}/${pad3(s)}${pad3(a)}.mp3`;
+const surahUrl = (server, s) => `${server}${pad3(s)}.mp3`;
+const wordAudioUrls = (s, a, w) => {
+  const f = `${pad3(s)}_${pad3(a)}_${pad3(w)}.mp3`;
+  return [`https://audio.qurancdn.com/wbw/${f}`, `https://verses.quran.com/wbw/${f}`];
+};
+const arabicDigits = n => String(n).replace(/\d/g, d => "٠١٢٣٤٥٦٧٨٩"[d]);
+
+// ===== ألوان التجويد: كل حكم بلون مختلف، وما فيه أخضر =====
+const TAJWEED = {
+  q: ["قلقلة", "#E53935"], g: ["غنة", "#FB8C00"], a: ["إدغام بغنة", "#C9A800"], w: ["إدغام شفوي", "#795548"],
+  u: ["إدغام بلا غنة", "#9E9D24"], c: ["إخفاء شفوي", "#F06292"], f: ["إخفاء", "#8E24AA"], i: ["إقلاب", "#00ACC1"],
+  n: ["مد طبيعي", "#1E88E5"], p: ["مد جائز", "#D500F9"], o: ["مد واجب", "#1A237E"], m: ["مد لازم", "#880E4F"],
+  d: ["إدغام متجانسين", "#546E7A"], b: ["إدغام متقاربين", "#A1887F"],
+  h: ["حروف لا تُنطق", "#B0B0B0"], s: ["حروف لا تُنطق", "#B0B0B0"], l: ["حروف لا تُنطق", "#B0B0B0"]
+};
+const TAJWEED_LEGEND = "gawubdfciqnpomh".split("");
+
+// ===== توحيد الكتابة =====
+function normalizeArabic(s) {
+  let out = "";
+  for (const c of s) {
+    if ("أإآٱ".includes(c)) out += "ا";
+    else if (c === "ة") out += "ه";
+    else if (c === "ى") out += "ي";
+    else if (c >= "٠" && c <= "٩") out += String(c.charCodeAt(0) - 0x660);
+    else if ((c >= "ً" && c <= "ٟ") || c === "ٰ" || c === "ـ") { /* تشكيل */ }
+    else out += c;
+  }
+  return out;
+}
+const quranKey = w => [...normalizeArabic(w).replace(/ؤ/g, "و").replace(/ئ/g, "ي").replace(/ء/g, "")]
+  .filter(c => c >= "ا" && c <= "ي").join("");
+
+function distance(a, b) {
+  const dp = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    let prev = dp[0]; dp[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const tmp = dp[j];
+      dp[j] = Math.min(dp[j] + 1, dp[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1));
+      prev = tmp;
+    }
+  }
+  return dp[b.length];
+}
+function similar(a, b) {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const d = distance(a, b), len = Math.max(a.length, b.length);
+  return len <= 3 ? d <= 1 : d <= Math.floor(len * 0.4);
+}
+const closeMatch = (a, b) => a === b || (a && b && distance(a, b) <= 1);
+
+// نقارن اللي قاله المستخدم بالكلمات المتوقعة. ما نتخطى أي كلمة.
+function alignRecitation(expected, start, spokenRaw, final) {
+  const rawWords = spokenRaw.split(/\s+/);
+  const spoken = rawWords.map(quranKey).filter(Boolean);
+  const limit = final ? spoken.length : spoken.length - 1;
+  let p = start, i = 0;
+  while (i < limit && p < expected.length) {
+    const w = spoken[i], e0 = expected[p].key, e1 = expected[p + 1]?.key;
+    if (similar(w, e0)) { p++; i++; }
+    else if (i + 1 < spoken.length && closeMatch(w + spoken[i + 1], e0)) { p++; i += 2; }
+    else if (e1 && closeMatch(w, e0 + e1)) { p += 2; i++; }
+    else return { matched: p, errorAt: p, wrong: rawWords.filter(x => quranKey(x))[i] || w };
+  }
+  return { matched: p, errorAt: null, wrong: null };
+}
+
+// ===== الأرقام المنطوقة =====
+const UNITS = { "واحد":1,"وحده":1,"اول":1,"الاولي":1,"اثنين":2,"اثنان":2,"اتنين":2,"ثنتين":2,"الثانيه":2,
+  "ثلاثه":3,"ثلاث":3,"تلاته":3,"تلات":3,"الثالثه":3,"اربعه":4,"اربع":4,"الرابعه":4,"خمسه":5,"خمس":5,"الخامسه":5,
+  "سته":6,"ست":6,"السادسه":6,"سبعه":7,"سبع":7,"السابعه":7,"ثمانيه":8,"ثمان":8,"ثمنيه":8,"تمنيه":8,"الثامنه":8,
+  "تسعه":9,"تسع":9,"التاسعه":9,"عشره":10,"عشر":10,"العاشره":10 };
+const TENS = { "عشرين":20,"ثلاثين":30,"تلاتين":30,"اربعين":40 };
+const TEENS = { "احدعش":11,"حداش":11,"اثنعش":12,"اطناش":12,"ثلطعش":13,"تلتاش":13,"اربعطعش":14,"اربعتاش":14,
+  "خمسطعش":15,"خمستاش":15,"ستطعش":16,"ستاش":16,"سبعطعش":17,"سبعتاش":17,"ثمنطعش":18,"تمنتاش":18,"تسعطعش":19,"تسعتاش":19 };
+function wordsToDigits(text) {
+  const words = text.split(/\s+/).filter(Boolean), out = [];
+  const forms = w => [w, w.replace(/^و/, ""), w.replace(/^ل/, ""), w.replace(/^لل/, "")];
+  const look = (m, w) => { for (const f of forms(w)) if (m[f] !== undefined) return m[f]; };
+  for (let i = 0; i < words.length;) {
+    const w = words[i], next = words[i + 1], u = look(UNITS, w);
+    if (look(TEENS, w) !== undefined) { out.push(look(TEENS, w)); i++; }
+    else if (look(TENS, w) !== undefined) { out.push(look(TENS, w)); i++; }
+    else if (u !== undefined && next && look(TENS, next) !== undefined) { out.push(u + look(TENS, next)); i += 2; }
+    else if (u !== undefined && u < 10 && (next === "عشر" || next === "عشره")) { out.push(u + 10); i += 2; }
+    else if (u !== undefined) { out.push(u); i++; }
+    else { out.push(w); i++; }
+  }
+  return out.join(" ");
+}
+
+// ===== الأوامر الصوتية: جملة وحدة ممكن فيها أكثر من أمر =====
+const OFF = ["وقف", "بطل", "الغ", "شيل", "طف", "سكر", "بلاش", "بدون", "اقفل"];
+function parseVoiceCommand(raw, current) {
+  const n = normalizeArabic(raw).replace(/صوره/g, "سوره").replace(/صورت/g, "سورت");
+  const t = wordsToDigits(n);
+  const words = n.split(/\s+/).filter(Boolean);
+  const has = (...w) => w.some(x => n.includes(x));
+  const word = (...w) => words.some(ww => w.some(x => [x, "و" + x, "ب" + x, "ل" + x, "ال" + x].includes(ww)));
+  const c = {};
+
+  let best = null;
+  for (const s of JUZ_AMMA) {
+    const key = normalizeArabic(s.name).replace(/^ال/, "");
+    if (words.some(w => w === key || (w.endsWith(key) && w.length <= key.length + 3)))
+      if (!best || s.name.length > best.name.length) best = s;
+  }
+  if (best) c.surah = best;
+  const count = (best || current).count;
+
+  if (has("بصفر", "بصفار", "باصفر")) c.reciter = 1;
+  else if (has("حذيفي", "حذافي", "حذيفه", "حذيف")) c.reciter = 2;
+  else if (has("صبحي", "اسلام")) c.reciter = 0;
+  else if (has("حصري", "المعلم", "معلم")) c.reciter = 3;
+  else if (has("قارئ", "قاري", "الشيخ", "شيخ ثاني") && has("غير", "ثاني", "بعده", "التالي", "بدل")) c.nextReciter = true;
+
+  const half = Math.floor((count + 1) / 2);
+  const second = has("الثاني", "التاني", "الثانيه", "الاخير", "الاخر", "الباقي");
+  let from = null, to = null;
+  if (word("نص", "نصف", "نصها", "نصفها", "النص", "النصف")) { if (second) { from = half + 1; to = count; } else { from = 1; to = half; } }
+  else if (word("ربع", "ربعها", "الربع")) { from = 1; to = Math.floor((count + 3) / 4); }
+  else if (word("ثلث", "ثلثها", "الثلث")) { from = 1; to = Math.floor((count + 2) / 3); }
+  else if (has("كامل", "كلها", "كله", "اولها لاخرها", "اولها الي اخرها", "من البدايه")) { from = 1; to = count; }
+  let m = t.match(/من\s*(?:الايه|ايه|الايات|ايات)?\s*(?:رقم)?\s*(\d+)/); if (m) from = +m[1];
+  m = t.match(/(?:الي|لين|لحد|لغايه|حتي|لعند)\s*(?:الايه|ايه)?\s*(?:رقم)?\s*(\d+)/); if (m) to = +m[1];
+  if (from === null && to === null && has("ايه", "ايات", "ايتين")) {
+    const nums = (t.match(/\d+/g) || []).map(Number);
+    if (nums.length) { from = Math.min(...nums); to = Math.max(...nums); }
+  }
+  if (from !== null || to !== null) {
+    const f = Math.min(Math.max(from ?? 1, 1), count);
+    c.from = f; c.to = Math.min(Math.max(to ?? f, f), count);
+  }
+
+  if (has("تجويد")) c.tajweed = !has(...OFF);
+  if (has("تسميع", "اختبرني", "سمع لي", "اختبار")) c.tasmee = true;
+  const loopWord = has("كرر", "تكرار", "كررها", "عيد", "اعد", "عاود", "ردد");
+  if (loopWord) c.loop = !has(...OFF);
+  if (has("كبر", "وضح")) c.zoom = 1; else if (has("صغر")) c.zoom = -1;
+  if (!c.nextReciter && (has("زد", "زيد", "زود", "زيدني", "زودني", "اضف", "ضيف", "التاليه", "الجايه") ||
+    (has("اللي بعدها", "الي بعدها") && has("ايه")))) c.addAyah = true;
+  if (c.loop === undefined && c.tajweed === undefined &&
+    (has("وقف", "ايقاف", "اسكت", "خلاص", "استني", "اصبر", "ستوب", "توقف") || word("بس", "قف"))) c.pause = true;
+  if (!c.pause && c.tajweed === undefined && !c.tasmee &&
+    has("اقرا", "قراه", "شغل", "ابدا", "كمل", "واصل", "يلا", "تابع", "سمعني", "اسمع", "تلاوه")) c.play = true;
+  return c;
+}
+
+function describeCommand(c) {
+  const p = [];
+  if (c.surah) p.push("سورة " + c.surah.name);
+  if (c.from != null) p.push(c.from === c.to ? "آية " + arabicDigits(c.from) : `من ${arabicDigits(c.from)} إلى ${arabicDigits(c.to)}`);
+  if (c.reciter != null) p.push(RECITERS[c.reciter].name);
+  if (c.nextReciter) p.push("القارئ التالي");
+  if (c.loop != null) p.push(c.loop ? "تكرار" : "بدون تكرار");
+  if (c.tajweed != null) p.push(c.tajweed ? "تجويد" : "بدون تجويد");
+  if (c.tasmee) p.push("تسميع");
+  if (c.zoom > 0) p.push("تكبير"); if (c.zoom < 0) p.push("تصغير");
+  if (c.addAyah) p.push("زيادة آية");
+  if (c.pause) p.push("إيقاف");
+  if (c.play) p.push("تشغيل");
+  return p.join(" · ");
+}
+
+// ===== التجويد =====
+function parseTajweed(text) {
+  const out = []; let last = 0;
+  for (const m of text.matchAll(/\[([a-z])(?::\d+)?\[([^\]]*)\]/g)) {
+    if (m.index > last) out.push({ text: text.slice(last, m.index), rule: null });
+    out.push({ text: m[2], rule: m[1] });
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) out.push({ text: text.slice(last), rule: null });
+  return keepMarksWithLetters(out);
+}
+const isMark = c => /\p{Mn}/u.test(c);
+// الحركة لازم تبقى مع حرفها في نفس اللون
+function keepMarksWithLetters(segs) {
+  const out = segs.slice();
+  for (let i = 1; i < out.length; i++) {
+    const cur = out[i];
+    if (cur.text && isMark(cur.text[0])) {
+      const prev = out[i - 1];
+      let k = prev.text.length;
+      while (k > 0 && isMark(prev.text[k - 1])) k--;
+      if (k > 0) k--;
+      out[i] = { text: prev.text.slice(k) + cur.text, rule: cur.rule || prev.rule };
+      if (k === 0) { out.splice(i - 1, 1); i--; } else out[i - 1] = { text: prev.text.slice(0, k), rule: prev.rule };
+    }
+  }
+  return out;
+}
+function basmalaCut(plain) {
+  const words = plain.trim().split(/\s+/);
+  if (words.length <= 4 || quranKey(words[0]) !== "بسم") return 0;
+  let spaces = 0;
+  for (let i = 0; i < plain.length; i++) if (plain[i] === " " && ++spaces === 4) return i + 1;
+  return 0;
+}
+async function loadTajweed(surah) {
+  const r = await fetch(`https://api.alquran.cloud/v1/surah/${surah}/quran-tajweed`);
+  const j = await r.json();
+  return j.data.ayahs.map((a, i) => {
+    let segs = parseTajweed(a.text);
+    if (i === 0) {
+      let cut = basmalaCut(segs.map(s => s.text).join(""));
+      const out = [];
+      for (const s of segs) {
+        if (cut <= 0) out.push(s);
+        else if (s.text.length <= cut) cut -= s.text.length;
+        else { out.push({ text: s.text.slice(cut), rule: s.rule }); cut = 0; }
+      }
+      segs = out;
+    }
+    return segs;
+  });
+}
+
+// ===== تحميل البيانات =====
+let MUSHAF = null, AYAT = null;
+async function loadData() {
+  const [pages, juz] = await Promise.all([
+    fetch("data/mushaf30.json").then(r => r.json()),
+    fetch("data/juz30.json").then(r => r.json())
+  ]);
+  MUSHAF = {};
+  let current = 0;
+  for (const pg of pages) for (const arr of pg.l) {
+    const words = arr.map(w => ({ code: w[0], font: w[1], type: w[2], key: w[3] || "", pos: w[4] || 0, adv: w[5] || 0.6,
+      ayah: (w[3] || "").includes(":") ? +w[3].split(":")[1] : 0 }));
+    if (!words.length) continue;
+    const f = words[0];
+    if (f.type === "s" || f.type === "b") current = +f.key || current;
+    else { const k = words.find(w => w.key.includes(":")); if (k) current = +k.key.split(":")[0]; }
+    (MUSHAF[current] ||= []).push({ words, isHeader: f.type === "s", isBasmala: f.type === "b",
+      width: words.reduce((a, w) => a + w.adv, 0) });
+  }
+  AYAT = {};
+  const letter = /[ء-يٱ]/;
+  for (const o of juz) {
+    const text = o.t.replace(/[ \s]*[٠-٩]+\s*$/, "").trim();
+    const words = text.split(/[ \t\n]+/).filter(w => letter.test(w));
+    const plain = o.e.split(/\s+/).filter(Boolean);
+    const keys = plain.length === words.length ? plain.map(quranKey) : words.map(quranKey);
+    (AYAT[o.s] ||= []).push({ number: o.a, text, words, keys });
+  }
+}
