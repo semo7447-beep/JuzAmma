@@ -57,7 +57,7 @@ fun loadMushafLines(context: Context, surah: Int): List<MLine> {
                 val arr = lines.getJSONArray(j)
                 val words = List(arr.length()) { k ->
                     val w = arr.getJSONArray(k)
-                    MWord(w.getInt(0), w.getString(1), w.getString(2)[0], w.getString(3), w.getInt(4))
+                    MWord(w.getInt(0), w.getString(1), w.getString(2)[0], w.optString(3, ""), w.optInt(4, 0))
                 }
                 if (words.isEmpty()) continue
                 val first = words.first()
