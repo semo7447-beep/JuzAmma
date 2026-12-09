@@ -631,7 +631,7 @@ fun AppScreen(player: ExoPlayer) {
         Column(
             Modifier
                 .weight(1f)
-                .padding(horizontal = 16.dp)
+                .padding(horizontal = 8.dp)
                 .clip(RoundedCornerShape(20.dp))
                 .background(Paper)
                 .border(1.dp, Color(0xFFE8DDBE), RoundedCornerShape(20.dp))
@@ -795,7 +795,7 @@ fun AppScreen(player: ExoPlayer) {
                         }
                     }
                     .verticalScroll(scrollState)
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                    .padding(horizontal = 6.dp, vertical = 12.dp),
                 contentAlignment = Alignment.TopCenter
             ) {
                 when {
@@ -1050,10 +1050,10 @@ fun SurahHeaderFrame(content: @Composable () -> Unit) {
             Spacer(Modifier.weight(1f))
             Box(
                 Modifier
-                    .heightIn(min = 44.dp)
+                    .heightIn(min = 52.dp)
                     .background(Paper, RoundedCornerShape(50))
                     .border(1.dp, Frame, RoundedCornerShape(50))
-                    .padding(horizontal = 26.dp, vertical = 2.dp),
+                    .padding(horizontal = 22.dp, vertical = 4.dp),
                 contentAlignment = Alignment.Center
             ) { content() }
             Spacer(Modifier.weight(1f))

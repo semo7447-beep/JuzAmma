@@ -33,7 +33,8 @@ val QcfFonts = mapOf(
 )
 
 // type: w كلمة، e رقم آية، s اسم سورة، b بسملة، q علامة ربع
-data class MWord(val code: Int, val font: String, val type: Char, val key: String, val pos: Int) {
+// adv: عرض الكلمة بالنسبة لحجم الخط
+data class MWord(val code: Int, val font: String, val type: Char, val key: String, val pos: Int, val adv: Float) {
     val text: String get() = String(Character.toChars(code))
     val ayah: Int get() = key.substringAfter(':', "0").toIntOrNull() ?: 0
 }
@@ -41,6 +42,7 @@ data class MWord(val code: Int, val font: String, val type: Char, val key: Strin
 data class MLine(val words: List<MWord>) {
     val isHeader get() = words.firstOrNull()?.type == 's'
     val isBasmala get() = words.firstOrNull()?.type == 'b'
+    val width: Float get() = words.sumOf { it.adv.toDouble() }.toFloat()
 }
 
 private var mushafCache: Map<Int, List<MLine>>? = null
@@ -57,7 +59,7 @@ fun loadMushafLines(context: Context, surah: Int): List<MLine> {
                 val arr = lines.getJSONArray(j)
                 val words = List(arr.length()) { k ->
                     val w = arr.getJSONArray(k)
-                    MWord(w.getInt(0), w.getString(1), w.getString(2)[0], w.optString(3, ""), w.optInt(4, 0))
+                    MWord(w.getInt(0), w.getString(1), w.getString(2)[0], w.optString(3, ""), w.optInt(4, 0), w.optDouble(5, 0.6).toFloat())
                 }
                 if (words.isEmpty()) continue
                 val first = words.first()
@@ -87,10 +89,12 @@ fun MushafSurah(
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val density = LocalDensity.current
         val width = maxWidth * zoom.coerceAtLeast(1f)
-        // أطول سطر في جزء عم تقريبًا ١٧ ضعف حجم الخط، ونترك مسافة للفراغات
-        val fontPx = with(density) { width.toPx() } / 18.8f * zoom.coerceAtMost(1f)
+        // حجم الخط: أطول سطر في السورة يملأ العرض تقريبًا، مع فراغ بسيط بين الكلمات
+        val widest = (lines.filter { !it.isHeader && !it.isBasmala }.maxOfOrNull { it.width } ?: 17f)
+            .coerceAtLeast(12f)
+        val fontPx = with(density) { width.toPx() } / (widest * 1.04f) * zoom.coerceAtMost(1f)
         val fontSp = with(density) { fontPx.toSp() }
-        val lineH = with(density) { (fontPx * 1.75f).toDp() }
+        val lineH = with(density) { (fontPx * 1.8f).toDp() }
         val style = TextStyle(
             fontSize = fontSp,
             platformStyle = PlatformTextStyle(includeFontPadding = false)
@@ -105,14 +109,14 @@ fun MushafSurah(
                 val rowMod = Modifier.onGloballyPositioned { lineYs[i] = it.positionInParent().y }
                 when {
                     line.isHeader -> {
-                        Box(rowMod.padding(vertical = 4.dp)) {
+                        Box(rowMod.padding(top = 6.dp, bottom = 10.dp)) {
                             SurahHeaderFrame {
+                                // اسم السورة بخط المصحف، بحجم أكبر وواضح
                                 Text(
                                     line.words.first().text,
                                     fontFamily = QcfFonts["B"],
-                                    style = style.copy(fontSize = fontSp * 1.15f),
-                                    color = Ink,
-                                    modifier = Modifier.wrapContentHeight(unbounded = true)
+                                    style = style.copy(fontSize = fontSp * 1.6f),
+                                    color = Ink
                                 )
                             }
                         }
@@ -120,7 +124,7 @@ fun MushafSurah(
                     line.isBasmala -> {
                         Box(
                             rowMod
-                                .height(lineH)
+                                .height(lineH * 1.1f)
                                 .background(basmalaLook.bg, RoundedCornerShape(6.dp))
                                 .padding(horizontal = 6.dp),
                             contentAlignment = Alignment.Center
@@ -138,14 +142,16 @@ fun MushafSurah(
                         val full = line.words.size >= 6
                         Row(
                             rowMod.fillMaxWidth().height(lineH),
-                            horizontalArrangement = if (full) Arrangement.SpaceBetween
+                            horizontalArrangement = if (full) Arrangement.Start
                             else Arrangement.spacedBy(with(density) { (fontPx * 0.25f).toDp() }, Alignment.CenterHorizontally),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             line.words.forEach { w ->
                                 val l = look(w)
+                                // في السطر الكامل كل كلمة تاخذ مساحة على قد عرضها، فالتحديد الأخضر يصير متصل
+                                val boxMod = if (full) Modifier.weight(w.adv.coerceAtLeast(0.1f)) else Modifier
                                 Box(
-                                    Modifier.fillMaxHeight().background(l.bg),
+                                    boxMod.fillMaxHeight().background(l.bg),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
@@ -156,6 +162,7 @@ fun MushafSurah(
                                         softWrap = false,
                                         maxLines = 1,
                                         modifier = Modifier.wrapContentHeight(unbounded = true)
+                                            .wrapContentWidth(unbounded = true)
                                     )
                                 }
                             }
