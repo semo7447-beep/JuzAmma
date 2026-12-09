@@ -83,6 +83,8 @@ val Wrong = Color(0xFFC62828)
 
 // خط مصحف المدينة (مجمع الملك فهد)
 val QuranFont = FontFamily(Font(R.font.hafs))
+// خط نص التجويد (يتعامل صح مع طريقة كتابة الحركات في نص التجويد)
+val TajweedFont = FontFamily(Font(R.font.amiri_quran))
 
 class MainActivity : ComponentActivity() {
     private lateinit var player: ExoPlayer
@@ -862,7 +864,9 @@ fun AppScreen(player: ExoPlayer) {
                         Spacer(Modifier.height(6.dp))
                         Text(
                             body,
-                            fontFamily = QuranFont,
+                            // نص التجويد مكتوب بطريقة مختلفة عن خط المصحف، فنستخدم له خط أميري
+                            // عشان الحركات تجلس فوق حروفها بالضبط في أي حجم
+                            fontFamily = if (tajweed && tajSegs != null) TajweedFont else QuranFont,
                             fontSize = fontSize.sp,
                             lineHeight = (fontSize * 2.1f).sp,
                             textAlign = TextAlign.Center,
@@ -1038,7 +1042,9 @@ fun ayatText(
         } else {
             withStyle(SpanStyle(background = bg, color = if (inRange) Ink else Faded)) { append(a.text) }
         }
-        withStyle(SpanStyle(color = Gold)) { append(ayahMark(a.number)) }
+        withStyle(SpanStyle(color = Gold)) {
+            append(if (!segs.isNullOrEmpty()) " ﴿${arabicDigits(a.number)}﴾ " else ayahMark(a.number))
+        }
         pop()
     }
 }
