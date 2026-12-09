@@ -390,6 +390,9 @@ fun AppScreen(player: ExoPlayer) {
         tasmeeRetries = 0
         tasmeePaused = false
         tasmeeOn = true
+        if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+            tasmeeSpoken = "جوالك ما فيه خدمة التعرّف على الصوت. ثبّت تطبيق قوقل (Google) وفعّل الكتابة بالصوت"
+        }
         listenTasmee()
     }
 
@@ -783,7 +786,7 @@ fun AppScreen(player: ExoPlayer) {
                         else -> mushafLines.indexOfFirst { l -> l.words.any { it.type == 'w' && it.ayah == at.ayah && it.pos == at.word } }
                     }.let { if (it < 0) mushafLines.size - 1 else it }
                     mushafLines.filterIndexed { i, l ->
-                        i <= end && (l.isHeader || (l.isBasmala && basmalaCount > 0) ||
+                        i <= end && (l.isHeader || (l.isBasmala && basmalaCount > 0 && tasmeeMatched >= basmalaCount) ||
                             l.words.any { it.type == 'w' && it.ayah in tasmeeAyahs })
                     }
                 }
@@ -866,6 +869,23 @@ fun AppScreen(player: ExoPlayer) {
                             basmalaLook = basmalaLook,
                             ayahYs = ayahYs
                         )
+                        // في بداية التسميع: نوضح وش يصير، بدل صفحة فاضية كأن فيه خطأ
+                        if (tasmeeOn && tasmeeMatched == 0 && tasmeeErrorAt == null) {
+                            Column(
+                                Modifier.fillMaxWidth().padding(top = 150.dp, start = 24.dp, end = 24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text("🎤", fontSize = 40.sp)
+                                Spacer(Modifier.height(10.dp))
+                                Text(
+                                    "ابدأ القراءة من حفظك" +
+                                        (if (basmalaCount > 0) "، من البسملة" else "") +
+                                        "\nوكل كلمة تقولها صح تنكتب هنا في مكانها",
+                                    color = Muted, fontSize = 17.sp, textAlign = TextAlign.Center,
+                                    lineHeight = 28.sp
+                                )
+                            }
+                        }
                     }
                     else -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         SurahHeader(surah.name)
@@ -1200,7 +1220,7 @@ fun TasmeePanel(
         )
     }
     if (spoken.isNotEmpty() && errorAt == null && !done) {
-        Text("سمعت: $spoken", color = PanelMuted, fontSize = 13.sp)
+        Text(if (spoken.startsWith("جوالك")) spoken else "سمعت: $spoken", color = PanelMuted, fontSize = 13.sp)
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (!done && !paused && (listening || speaking)) {
