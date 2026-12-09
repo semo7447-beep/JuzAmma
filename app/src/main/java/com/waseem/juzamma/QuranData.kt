@@ -197,7 +197,7 @@ fun quranKey(word: String): String =
         .replace('ؤ', 'و').replace('ئ', 'ي').replace("ء", "")
         .filter { it in 'ا'..'ي' || it == 'ب' }
 
-private fun distance(a: String, b: String): Int {
+fun distance(a: String, b: String): Int {
     val dp = IntArray(b.length + 1) { it }
     for (i in 1..a.length) {
         var prev = dp[0]
@@ -219,6 +219,9 @@ fun similar(a: String, b: String): Boolean {
     return if (len <= 3) d <= 1 else d <= (len * 0.4).toInt()
 }
 
+// مطابقة شبه تامة (فرق حرف واحد بس)
+fun closeMatch(a: String, b: String): Boolean = a == b || (a.isNotEmpty() && b.isNotEmpty() && distance(a, b) <= 1)
+
 // كلمة متوقعة في التسميع
 data class TWord(val ayah: Int, val word: Int, val display: String, val key: String)
 
@@ -237,9 +240,10 @@ fun alignRecitation(expected: List<TWord>, start: Int, spokenRaw: String, final:
         val e1 = exp(p + 1)
         when {
             similar(w, e0) -> { p++; i++ }
-            i + 1 < spoken.size && similar(w + spoken[i + 1], e0) -> { p++; i += 2 }
-            e1 != null && similar(w, e0 + e1) -> { p += 2; i++ }
-            e1 != null && similar(w, e1) -> { p += 2; i++ } // الجهاز ما سمع كلمة
+            // الجهاز أحيانًا يقسم كلمة لكلمتين أو يدمج كلمتين في وحدة: نقبلها بس إذا كانت مطابقة تقريبًا
+            i + 1 < spoken.size && closeMatch(w + spoken[i + 1], e0) -> { p++; i += 2 }
+            e1 != null && closeMatch(w, e0 + e1) -> { p += 2; i++ }
+            // ما نتخطى أي كلمة: إذا ما تطابقت فهي غلط
             else -> return TasmeeResult(p, p, spokenRaw.split(Regex("\\s+")).getOrNull(i) ?: w)
         }
     }

@@ -169,6 +169,7 @@ fun AppScreen(player: ExoPlayer) {
     var tasmeeSpoken by remember { mutableStateOf("") }
     var tasmeeRetries by remember { mutableIntStateOf(0) }
     var speakingWord by remember { mutableStateOf(false) }
+    var tasmeePaused by remember { mutableStateOf(false) }
 
     // نص المصحف من داخل التطبيق، ما يحتاج إنترنت
     var mushafLines by remember { mutableStateOf<List<MLine>>(emptyList()) }
@@ -286,6 +287,7 @@ fun AppScreen(player: ExoPlayer) {
 
     // ===== التسميع =====
     fun listenTasmee() {
+        if (tasmeePaused) return // موقوف مؤقتًا: ما نسمع لين تضغط متابعة
         recognizer.startListening(listenIntent(partial = true))
     }
 
@@ -362,6 +364,7 @@ fun AppScreen(player: ExoPlayer) {
         tasmeeWrong = ""
         tasmeeSpoken = ""
         tasmeeRetries = 0
+        tasmeePaused = false
         tasmeeOn = true
         listenTasmee()
     }
@@ -374,7 +377,17 @@ fun AppScreen(player: ExoPlayer) {
         tasmeeOn = false
     }
 
+    // إيقاف مؤقت: نوقف السماع ونحفظ مكانك
+    fun pauseTasmee() {
+        tasmeePaused = true
+        recognizer.cancel()
+        wordPlayer.stop()
+        speakingWord = false
+        listening = false
+    }
+
     fun continueTasmee() {
+        tasmeePaused = false
         tasmeeStart = tasmeeErrorAt ?: tasmeeMatched
         tasmeeMatched = tasmeeStart
         tasmeeSpoken = ""
@@ -514,7 +527,7 @@ fun AppScreen(player: ExoPlayer) {
         } else if (tasmeeOn && tasmeeMatched < tasmeeWords.size) {
             // في التسميع: إذا سكت شوي نرجع نسمع تلقائيًا
             if ((code == SpeechRecognizer.ERROR_NO_MATCH || code == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) &&
-                tasmeeRetries < 8
+                tasmeeRetries < 8 && !tasmeePaused
             ) {
                 tasmeeRetries++
                 tasmeeStart = tasmeeErrorAt ?: tasmeeMatched
@@ -876,6 +889,8 @@ fun AppScreen(player: ExoPlayer) {
                     listening = listening,
                     from = from, to = to,
                     speaking = speakingWord,
+                    paused = tasmeePaused,
+                    onPause = { pauseTasmee() },
                     onContinue = { continueTasmee() },
                     onBack = { backTasmee() },
                     onRestart = { startTasmee() },
@@ -1084,6 +1099,8 @@ fun TasmeePanel(
     from: Int,
     to: Int,
     speaking: Boolean,
+    paused: Boolean,
+    onPause: () -> Unit,
     onContinue: () -> Unit,
     onBack: () -> Unit,
     onRestart: () -> Unit,
@@ -1125,7 +1142,11 @@ fun TasmeePanel(
         }
         done -> Text("أحسنت! سمّعت المقطع كامل بدون خطأ", color = Highlight, fontWeight = FontWeight.Bold, fontSize = 15.sp)
         else -> Text(
-            if (listening) "أسمعك… اقرأ من حفظك" else "جاري التجهيز…",
+            when {
+                paused -> "موقوف مؤقتًا، اضغط متابعة وكمّل من مكانك"
+                listening -> "أسمعك… اقرأ من حفظك"
+                else -> "جاري التجهيز…"
+            },
             color = PanelMuted, fontSize = 14.sp
         )
     }
@@ -1133,7 +1154,16 @@ fun TasmeePanel(
         Text("سمعت: $spoken", color = PanelMuted, fontSize = 13.sp)
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (!listening && !speaking && !done) {
+        if (!done && !paused && (listening || speaking)) {
+            Button(
+                onClick = onPause,
+                modifier = Modifier.weight(1f).height(46.dp),
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 4.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Yellow, contentColor = Ink)
+            ) { Text("إيقاف مؤقت", fontWeight = FontWeight.ExtraBold, maxLines = 1) }
+        }
+        if (!done && (paused || (!listening && !speaking))) {
             Button(
                 onClick = onContinue,
                 modifier = Modifier.weight(1f).height(46.dp),

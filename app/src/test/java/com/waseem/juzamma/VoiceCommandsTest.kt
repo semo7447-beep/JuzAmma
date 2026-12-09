@@ -93,6 +93,22 @@ class VoiceCommandsTest {
         assertEquals(3, p("الحصري المعلم").reciterIndex)
     }
 
+    private fun words(vararg k: String) = k.mapIndexed { i, s -> TWord(1, i + 1, s, quranKey(s)) }
+
+    @Test fun recitationDoesNotSkipWords() {
+        val exp = words("الذين", "اذا", "اكتالوا", "علي", "الناس")
+        // قال "اكتالوا" ونسي "اذا": لازم يوقف عند "اذا"
+        val r = alignRecitation(exp, 0, "الذين اكتالوا على الناس", true)
+        assertEquals(1, r.errorAt)
+    }
+
+    @Test fun recitationCorrect() {
+        val exp = words("الذين", "اذا", "اكتالوا", "علي", "الناس")
+        val r = alignRecitation(exp, 0, "الذين إذا اكتالوا على الناس", true)
+        assertNull(r.errorAt)
+        assertEquals(5, r.matched)
+    }
+
     @Test fun nonsenseNotUnderstood() {
         assertFalse(p("كيف حالك").understood)
     }
