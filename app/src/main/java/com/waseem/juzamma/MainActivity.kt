@@ -10,6 +10,7 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -147,7 +148,7 @@ fun AppScreen(player: ExoPlayer) {
     var panelOpen by remember { mutableStateOf(true) }
     var fontSize by remember { mutableFloatStateOf(26f) }
     var fromText by remember { mutableStateOf("1") }
-    var toText by remember { mutableStateOf("5") }
+    var toText by remember { mutableStateOf(surah.ayahCount.toString()) } // السورة كاملة افتراضيًا
     var loop by remember { mutableStateOf(true) }
     var tajweed by remember { mutableStateOf(false) }
     var isPlaying by remember { mutableStateOf(false) }
@@ -265,7 +266,7 @@ fun AppScreen(player: ExoPlayer) {
         tasmeeOn = false
         surah = s
         fromText = "1"
-        toText = minOf(5, s.ayahCount).toString()
+        toText = s.ayahCount.toString() // السورة الجديدة تبدأ كاملة
     }
 
     val recognizer = remember { SpeechRecognizer.createSpeechRecognizer(context) }
@@ -576,6 +577,9 @@ fun AppScreen(player: ExoPlayer) {
     fun onMicClick() {
         if (hasMic()) startListening() else micPermission.launch(Manifest.permission.RECORD_AUDIO)
     }
+
+    // زر الرجوع في الجوال: من صفحة التسميع يرجع للقائمة الرئيسية
+    BackHandler(enabled = tasmeeOn) { endTasmee() }
 
     fun onTasmeeClick() {
         if (tasmeeOn) { endTasmee(); return }
@@ -1083,10 +1087,21 @@ fun TasmeePanel(
     onEnd: () -> Unit
 ) {
     val done = errorAt == null && words.isNotEmpty() && matched >= words.size
-    Text(
-        "تسميع من آية ${arabicDigits(from)} إلى ${arabicDigits(to)}",
-        color = Yellow, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp
-    )
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier
+                .clip(RoundedCornerShape(12.dp))
+                .background(PanelSoft)
+                .clickable(onClick = onEnd)
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+        ) { Text("→ رجوع للقائمة", color = PanelText, fontWeight = FontWeight.Bold, fontSize = 14.sp) }
+        Spacer(Modifier.width(10.dp))
+        Text(
+            "تسميع من آية ${arabicDigits(from)} إلى ${arabicDigits(to)}",
+            color = Yellow, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp,
+            modifier = Modifier.weight(1f)
+        )
+    }
     LinearProgressIndicator(
         progress = { if (words.isEmpty()) 0f else matched.toFloat() / words.size },
         modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
@@ -1124,9 +1139,8 @@ fun TasmeePanel(
                 colors = ButtonDefaults.buttonColors(containerColor = Yellow, contentColor = Ink)
             ) { Text("متابعة", fontWeight = FontWeight.ExtraBold) }
         }
-        TasmeeButton("رجوع", Modifier.weight(1f), onBack)
+        TasmeeButton("الآية السابقة", Modifier.weight(1f), onBack)
         TasmeeButton("من البداية", Modifier.weight(1f), onRestart)
-        TasmeeButton("إنهاء", Modifier.weight(1f), onEnd)
     }
 }
 
