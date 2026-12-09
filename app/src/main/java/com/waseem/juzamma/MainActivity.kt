@@ -696,9 +696,11 @@ fun AppScreen(player: ExoPlayer) {
             val density = LocalDensity.current
             // صفحات المصحف تُستخدم دائمًا، إلا لما يكون التجويد شغّال (يحتاج النص الملوّن)
             val useMushaf = mushafLines.isNotEmpty() && (!tajweed || tasmeeOn)
-            val lineYs = remember(surah) { HashMap<Int, Float>() }
+            val ayahYs = remember(surah) { HashMap<Int, Float>() }
             var mushafY by remember { mutableFloatStateOf(0f) }
-            val zoom = (fontSize / 26f).coerceIn(0.8f, 2.6f)
+            // ١٠٠٪ = خط أكبر من سطر المصحف بربع، والكلمات تترتب في أسطر أقصر
+            // ٨٠٪ = أسطر المصحف نفسها بالضبط
+            val zoom = (fontSize / 26f).coerceIn(0.5f, 2.6f) * 1.25f
 
             // التسميع على صفحة المصحف: الكلمات المخفية تبقى مكانها بدون ما تبان
             val shownCount = tasmeeErrorAt?.let { it + 1 } ?: tasmeeMatched
@@ -752,9 +754,7 @@ fun AppScreen(player: ExoPlayer) {
                 if (!useMushaf) return@LaunchedEffect
                 kotlinx.coroutines.delay(80) // ننتظر الرسم يخلص
                 if (mushafTarget <= 1) { scrollState.animateScrollTo(0); return@LaunchedEffect }
-                val idx = if (mushafTarget == 0) mushafLines.indexOfFirst { it.isBasmala }
-                else mushafLines.indexOfFirst { l -> l.words.any { it.type == 'w' && it.ayah == mushafTarget } }
-                val ly = lineYs[idx] ?: return@LaunchedEffect
+                val ly = ayahYs[mushafTarget] ?: return@LaunchedEffect
                 val pad = with(density) { 12.dp.toPx() }
                 val margin = with(density) { 70.dp.toPx() }
                 val y = pad + mushafY + ly - margin
@@ -816,10 +816,10 @@ fun AppScreen(player: ExoPlayer) {
                     useMushaf -> Box(Modifier.onGloballyPositioned { mushafY = it.positionInParent().y }) {
                         MushafSurah(
                             lines = mushafLines,
-                            zoom = zoom,
+                            scale = zoom,
                             look = { wordLook(it) },
                             basmalaLook = basmalaLook,
-                            lineYs = lineYs
+                            ayahYs = ayahYs
                         )
                     }
                     else -> Column(horizontalAlignment = Alignment.CenterHorizontally) {

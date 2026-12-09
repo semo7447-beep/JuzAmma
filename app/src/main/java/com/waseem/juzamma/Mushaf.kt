@@ -2,12 +2,11 @@ package com.waseem.juzamma
 
 import android.content.Context
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -78,50 +77,107 @@ fun loadMushafLines(context: Context, surah: Int): List<MLine> {
 // كيف تنعرض كل كلمة: لونها وخلفيتها
 data class WordLook(val color: Color, val bg: Color)
 
+// سطر معروض: كلمات + هل يتوزع على عرض السطر كامل
+data class MRow(val words: List<MWord>, val justify: Boolean, val centered: Boolean) {
+    val isHeader get() = words.firstOrNull()?.type == 's'
+    val isBasmala get() = words.firstOrNull()?.type == 'b'
+}
+
+// لما يكبر الخط: نعيد ترتيب كلمات المصحف في أسطر أقصر عشان تتسع الشاشة (بنفس خط المصحف)
+fun reflowLines(lines: List<MLine>, widthEm: Float): List<MRow> {
+    val out = mutableListOf<MRow>()
+    val gap = 0.3f
+    var row = mutableListOf<MWord>()
+    var rowW = 0f
+    fun flush(justify: Boolean) {
+        if (row.isNotEmpty()) out += MRow(row, justify && row.size > 1, false)
+        row = mutableListOf(); rowW = 0f
+    }
+    // الكلمة مع رقم الآية اللي بعدها تبقى مع بعض في نفس السطر
+    val units = mutableListOf<List<MWord>>()
+    fun flushUnits() {
+        for (u in units) {
+            val uw = u.sumOf { it.adv.toDouble() }.toFloat() + gap * (u.size - 1)
+            if (row.isNotEmpty() && rowW + gap + uw > widthEm) flush(true)
+            row.addAll(u)
+            rowW += (if (rowW > 0f) gap else 0f) + uw
+        }
+        units.clear()
+        flush(false)
+    }
+    for (line in lines) {
+        if (line.isHeader || line.isBasmala) {
+            flushUnits()
+            out += MRow(line.words, false, true)
+            continue
+        }
+        for (w in line.words) {
+            if ((w.type == 'e' || w.type == 'q') && units.isNotEmpty()) {
+                units[units.size - 1] = units.last() + w
+            } else units += listOf(w)
+        }
+    }
+    flushUnits()
+    return out
+}
+
 @Composable
 fun MushafSurah(
     lines: List<MLine>,
-    zoom: Float,
+    scale: Float,
     look: (MWord) -> WordLook,
     basmalaLook: WordLook,
-    lineYs: MutableMap<Int, Float>
+    ayahYs: MutableMap<Int, Float>
 ) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val density = LocalDensity.current
-        val width = maxWidth * zoom.coerceAtLeast(1f)
-        // حجم الخط: أطول سطر في السورة يملأ العرض تقريبًا، مع فراغ بسيط بين الكلمات
+        val widthPx = with(density) { maxWidth.toPx() }
+        // الحجم الأساسي: أطول سطر في السورة يملأ العرض (نفس أسطر المصحف بالضبط)
         val widest = (lines.filter { !it.isHeader && !it.isBasmala }.maxOfOrNull { it.width } ?: 17f)
             .coerceAtLeast(12f)
-        val fontPx = with(density) { width.toPx() } / (widest * 1.04f) * zoom.coerceAtMost(1f)
+        val fitPx = widthPx / (widest * 1.04f)
+        val reflow = scale > 1.01f
+        val fontPx = fitPx * scale.coerceAtLeast(1f)
+        val rows = remember(lines, reflow, fontPx, widthPx) {
+            if (!reflow) lines.map { MRow(it.words, it.words.size >= 6, it.isHeader || it.isBasmala || it.words.size < 6) }
+            else reflowLines(lines, widthPx / fontPx * 0.98f)
+        }
+        // أول سطر لكل آية، عشان النزول التلقائي
+        val firstRowOfAyah = remember(rows) {
+            val m = mutableMapOf<Int, Int>()
+            rows.forEachIndexed { i, r ->
+                if (r.isBasmala) m.putIfAbsent(0, i)
+                r.words.forEach { if (it.type == 'w') m.putIfAbsent(it.ayah, i) }
+            }
+            m.entries.groupBy({ it.value }, { it.key })
+        }
         val fontSp = with(density) { fontPx.toSp() }
+        val headerSp = with(density) { (fitPx * 1.6f).toSp() }
         val lineH = with(density) { (fontPx * 1.8f).toDp() }
+        val gapDp = with(density) { (fontPx * 0.3f).toDp() }
         val style = TextStyle(
             fontSize = fontSp,
             platformStyle = PlatformTextStyle(includeFontPadding = false)
         )
-        Column(
-            Modifier
-                .then(if (zoom > 1f) Modifier.horizontalScroll(rememberScrollState()) else Modifier)
-                .width(width),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            lines.forEachIndexed { i, line ->
-                val rowMod = Modifier.onGloballyPositioned { lineYs[i] = it.positionInParent().y }
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            rows.forEachIndexed { i, row ->
+                val rowMod = Modifier.onGloballyPositioned { c ->
+                    firstRowOfAyah[i]?.forEach { a -> ayahYs[a] = c.positionInParent().y }
+                }
                 when {
-                    line.isHeader -> {
+                    row.isHeader -> {
                         Box(rowMod.padding(top = 6.dp, bottom = 10.dp)) {
                             SurahHeaderFrame {
-                                // اسم السورة بخط المصحف، بحجم أكبر وواضح
                                 Text(
-                                    line.words.first().text,
+                                    row.words.first().text,
                                     fontFamily = QcfFonts["B"],
-                                    style = style.copy(fontSize = fontSp * 1.6f),
+                                    style = style.copy(fontSize = headerSp),
                                     color = Ink
                                 )
                             }
                         }
                     }
-                    line.isBasmala -> {
+                    row.isBasmala -> {
                         Box(
                             rowMod
                                 .height(lineH * 1.1f)
@@ -130,7 +186,7 @@ fun MushafSurah(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                line.words.first().text,
+                                row.words.first().text,
                                 fontFamily = QcfFonts["S"],
                                 style = style,
                                 color = basmalaLook.color,
@@ -139,17 +195,19 @@ fun MushafSurah(
                         }
                     }
                     else -> {
-                        val full = line.words.size >= 6
                         Row(
                             rowMod.fillMaxWidth().height(lineH),
-                            horizontalArrangement = if (full) Arrangement.Start
-                            else Arrangement.spacedBy(with(density) { (fontPx * 0.25f).toDp() }, Alignment.CenterHorizontally),
+                            horizontalArrangement = when {
+                                row.justify -> Arrangement.Start
+                                row.centered -> Arrangement.spacedBy(gapDp, Alignment.CenterHorizontally)
+                                else -> Arrangement.spacedBy(gapDp, Alignment.Start)
+                            },
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            line.words.forEach { w ->
+                            row.words.forEach { w ->
                                 val l = look(w)
                                 // في السطر الكامل كل كلمة تاخذ مساحة على قد عرضها، فالتحديد الأخضر يصير متصل
-                                val boxMod = if (full) Modifier.weight(w.adv.coerceAtLeast(0.1f)) else Modifier
+                                val boxMod = if (row.justify) Modifier.weight(w.adv.coerceAtLeast(0.1f)) else Modifier
                                 Box(
                                     boxMod.fillMaxHeight().background(l.bg),
                                     contentAlignment = Alignment.Center
