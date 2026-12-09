@@ -109,6 +109,13 @@ class VoiceCommandsTest {
         assertEquals(5, r.matched)
     }
 
+    @Test fun tajweedMarksStayWithLetter() {
+        // "زَكَّىٰهَا": الألف الصغيرة ملوّنة لحالها، لازم تنضم للحرف اللي قبلها
+        val segs = keepMarksWithLetters(listOf(Seg("زَكَّى", null), Seg("\u0670", 'n'), Seg("هَا", null)))
+        segs.forEach { assertFalse(it.text.isNotEmpty() && Character.getType(it.text[0]) == Character.NON_SPACING_MARK.toInt()) }
+        assertEquals("زَكَّىٰهَا", segs.joinToString("") { it.text })
+    }
+
     @Test fun nonsenseNotUnderstood() {
         assertFalse(p("كيف حالك").understood)
     }

@@ -95,6 +95,29 @@ fun parseTajweed(text: String): List<Seg> {
         last = m.range.last + 1
     }
     if (last < text.length) out += Seg(text.substring(last), null)
+    return keepMarksWithLetters(out)
+}
+
+private fun isMark(c: Char) = Character.getType(c) == Character.NON_SPACING_MARK.toInt()
+
+// الحركة لازم تبقى مع حرفها في نفس اللون، وإلا الجوال يرسمها بعيد عن الحرف.
+// إذا جزء ملوّن يبدأ بحركة، نسحب الحرف اللي قبلها معها.
+fun keepMarksWithLetters(segs: List<Seg>): List<Seg> {
+    val out = segs.toMutableList()
+    var i = 1
+    while (i < out.size) {
+        val cur = out[i]
+        if (cur.text.isNotEmpty() && isMark(cur.text[0])) {
+            val prev = out[i - 1]
+            var k = prev.text.length
+            while (k > 0 && isMark(prev.text[k - 1])) k--
+            if (k > 0) k-- // الحرف نفسه
+            val moved = prev.text.substring(k)
+            out[i] = Seg(moved + cur.text, cur.rule ?: prev.rule)
+            if (k == 0) { out.removeAt(i - 1); i-- } else out[i - 1] = Seg(prev.text.substring(0, k), prev.rule)
+        }
+        i++
+    }
     return out
 }
 
