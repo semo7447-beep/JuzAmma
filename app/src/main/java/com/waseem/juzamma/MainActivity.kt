@@ -170,8 +170,10 @@ fun AppScreen(player: ExoPlayer) {
     var speakingWord by remember { mutableStateOf(false) }
 
     // نص المصحف من داخل التطبيق، ما يحتاج إنترنت
+    var mushafLines by remember { mutableStateOf<List<MLine>>(emptyList()) }
     LaunchedEffect(surah) {
         ayat = loadLocalSurah(context, surah.number)
+        mushafLines = loadMushafLines(context, surah.number)
     }
     // ألوان التجويد تنزل من الإنترنت لما تشغّل زر التجويد
     LaunchedEffect(surah, tajweed, reloadKey) {
@@ -675,6 +677,71 @@ fun AppScreen(player: ExoPlayer) {
             // ===== النزول التلقائي للآية =====
             val scrollState = rememberScrollState()
             val density = LocalDensity.current
+            // صفحات المصحف تُستخدم دائمًا، إلا لما يكون التجويد شغّال (يحتاج النص الملوّن)
+            val useMushaf = mushafLines.isNotEmpty() && (!tajweed || tasmeeOn)
+            val lineYs = remember(surah) { HashMap<Int, Float>() }
+            var mushafY by remember { mutableFloatStateOf(0f) }
+            val zoom = (fontSize / 26f).coerceIn(0.8f, 2.6f)
+
+            // التسميع على صفحة المصحف: الكلمات المخفية تبقى مكانها بدون ما تبان
+            val shownCount = tasmeeErrorAt?.let { it + 1 } ?: tasmeeMatched
+            val revealed = remember(tasmeeWords, shownCount, tasmeeErrorAt) {
+                tasmeeWords.take(shownCount).filterIndexed { i, _ -> i != tasmeeErrorAt }
+                    .map { "${it.ayah}:${it.word}" }.toSet()
+            }
+            val errorKey = tasmeeErrorAt?.let { tasmeeWords.getOrNull(it) }?.let { "${it.ayah}:${it.word}" }
+            val tasmeeAyahs = remember(tasmeeWords) { tasmeeWords.map { it.ayah }.filter { it > 0 }.toSet() }
+            val doneAyahs = remember(tasmeeWords, tasmeeMatched) {
+                tasmeeAyahs.filter { a -> tasmeeWords.withIndex().filter { it.value.ayah == a }.all { it.index < tasmeeMatched } }.toSet()
+            }
+            val basmalaCount = tasmeeWords.count { it.ayah == 0 }
+            val endColor = Color(0xFF7A5C1E)
+
+            fun wordLook(w: MWord): WordLook {
+                val a = w.ayah
+                if (tasmeeOn && a in tasmeeAyahs) {
+                    val c = when (w.type) {
+                        'w' -> when ("$a:${w.pos}") {
+                            errorKey -> Wrong
+                            in revealed -> Correct
+                            else -> Color.Transparent
+                        }
+                        'e' -> if (a in doneAyahs) endColor else Color.Transparent
+                        else -> Faded
+                    }
+                    return WordLook(c, Color.Transparent)
+                }
+                val inRange = tasmeeOn.not() && (whole || a in from..to)
+                val c = when {
+                    !inRange -> Faded
+                    w.type == 'e' -> endColor
+                    else -> Ink
+                }
+                val bg = if (!tasmeeOn && a == currentAyah) Highlight else Color.Transparent
+                return WordLook(c, bg)
+            }
+            val basmalaLook = when {
+                tasmeeOn && basmalaCount > 0 ->
+                    WordLook(if (tasmeeMatched >= basmalaCount) Correct else Color.Transparent, Color.Transparent)
+                else -> WordLook(Ink, if (currentAyah == 0 && !tasmeeOn) Highlight else Color.Transparent)
+            }
+
+            val mushafTarget = when {
+                tasmeeOn -> tasmeeWords.getOrNull(minOf(tasmeeMatched, tasmeeWords.size - 1))?.ayah ?: 0
+                currentAyah >= 0 -> currentAyah
+                else -> from
+            }
+            LaunchedEffect(mushafTarget, useMushaf, mushafLines, zoom) {
+                if (!useMushaf) return@LaunchedEffect
+                kotlinx.coroutines.delay(80) // ننتظر الرسم يخلص
+                val idx = if (mushafTarget == 0) mushafLines.indexOfFirst { it.isBasmala }
+                else mushafLines.indexOfFirst { l -> l.words.any { it.type == 'w' && it.ayah == mushafTarget } }
+                val ly = lineYs[idx] ?: return@LaunchedEffect
+                val pad = with(density) { 12.dp.toPx() }
+                val margin = with(density) { 70.dp.toPx() }
+                val y = pad + mushafY + ly - margin
+                scrollState.animateScrollTo(y.toInt().coerceIn(0, scrollState.maxValue))
+            }
             var textLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
             var textY by remember { mutableFloatStateOf(0f) }
             val body = if (tasmeeOn) {
@@ -689,6 +756,7 @@ fun AppScreen(player: ExoPlayer) {
                 else -> from
             }
             LaunchedEffect(target, textLayout) {
+                if (useMushaf) return@LaunchedEffect
                 val layout = textLayout ?: return@LaunchedEffect
                 val pad = with(density) { 12.dp.toPx() }
                 val margin = with(density) { 70.dp.toPx() }
@@ -727,6 +795,15 @@ fun AppScreen(player: ExoPlayer) {
             ) {
                 when {
                     ayat.isEmpty() -> CircularProgressIndicator(color = Yellow, modifier = Modifier.padding(40.dp))
+                    useMushaf -> Box(Modifier.onGloballyPositioned { mushafY = it.positionInParent().y }) {
+                        MushafSurah(
+                            lines = mushafLines,
+                            zoom = zoom,
+                            look = { wordLook(it) },
+                            basmalaLook = basmalaLook,
+                            lineYs = lineYs
+                        )
+                    }
                     else -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         SurahHeader(surah.name)
                         Spacer(Modifier.height(10.dp))
@@ -944,9 +1021,9 @@ fun tasmeeText(words: List<TWord>, matched: Int, errorAt: Int?): AnnotatedString
     if (shown == 0) withStyle(SpanStyle(color = Faded)) { append("ابدأ القراءة…") }
 }
 
-// رأس السورة المزخرف
+// إطار رأس السورة المزخرف
 @Composable
-fun SurahHeader(name: String) {
+fun SurahHeaderFrame(content: @Composable () -> Unit) {
     Box(
         Modifier
             .fillMaxWidth()
@@ -969,16 +1046,23 @@ fun SurahHeader(name: String) {
                     .clip(RoundedCornerShape(50))
                     .background(Paper)
                     .border(1.dp, Frame, RoundedCornerShape(50))
-                    .padding(horizontal = 26.dp, vertical = 0.dp)
-            ) {
-                Text(
-                    "سُورَةُ $name", fontFamily = QuranFont, fontSize = 21.sp,
-                    lineHeight = 44.sp, color = Ink
-                )
-            }
+                    .padding(horizontal = 26.dp, vertical = 0.dp),
+                contentAlignment = Alignment.Center
+            ) { content() }
             Spacer(Modifier.weight(1f))
             Text("۞", fontFamily = QuranFont, fontSize = 22.sp, color = Color(0xFF9C7F43))
         }
+    }
+}
+
+// رأس السورة بالكتابة العادية (يستخدم مع التجويد)
+@Composable
+fun SurahHeader(name: String) {
+    SurahHeaderFrame {
+        Text(
+            "سُورَةُ $name", fontFamily = QuranFont, fontSize = 21.sp,
+            lineHeight = 44.sp, color = Ink
+        )
     }
 }
 
