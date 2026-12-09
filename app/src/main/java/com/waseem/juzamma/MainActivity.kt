@@ -738,6 +738,7 @@ fun AppScreen(player: ExoPlayer) {
             LaunchedEffect(mushafTarget, useMushaf, mushafLines, zoom) {
                 if (!useMushaf) return@LaunchedEffect
                 kotlinx.coroutines.delay(80) // ننتظر الرسم يخلص
+                if (mushafTarget <= 1) { scrollState.animateScrollTo(0); return@LaunchedEffect }
                 val idx = if (mushafTarget == 0) mushafLines.indexOfFirst { it.isBasmala }
                 else mushafLines.indexOfFirst { l -> l.words.any { it.type == 'w' && it.ayah == mushafTarget } }
                 val ly = lineYs[idx] ?: return@LaunchedEffect
@@ -1031,9 +1032,11 @@ fun SurahHeaderFrame(content: @Composable () -> Unit) {
     Box(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 60.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(Brush.horizontalGradient(listOf(Color(0xFFD9C79C), Color(0xFFF3E9CF), Color(0xFFD9C79C))))
+            .heightIn(min = 64.dp)
+            .background(
+                Brush.horizontalGradient(listOf(Color(0xFFD9C79C), Color(0xFFF3E9CF), Color(0xFFD9C79C))),
+                RoundedCornerShape(10.dp)
+            )
             .border(2.dp, Frame, RoundedCornerShape(10.dp))
             .padding(5.dp)
             .border(1.dp, Color(0xFFE9DDBB), RoundedCornerShape(7.dp)),
@@ -1047,10 +1050,10 @@ fun SurahHeaderFrame(content: @Composable () -> Unit) {
             Spacer(Modifier.weight(1f))
             Box(
                 Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(Paper)
+                    .heightIn(min = 44.dp)
+                    .background(Paper, RoundedCornerShape(50))
                     .border(1.dp, Frame, RoundedCornerShape(50))
-                    .padding(horizontal = 26.dp, vertical = 0.dp),
+                    .padding(horizontal = 26.dp, vertical = 2.dp),
                 contentAlignment = Alignment.Center
             ) { content() }
             Spacer(Modifier.weight(1f))

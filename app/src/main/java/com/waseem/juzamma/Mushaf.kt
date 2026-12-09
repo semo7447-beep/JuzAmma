@@ -110,7 +110,7 @@ fun MushafSurah(
                                 Text(
                                     line.words.first().text,
                                     fontFamily = QcfFonts["B"],
-                                    style = style.copy(fontSize = fontSp * 1.35f),
+                                    style = style.copy(fontSize = fontSp * 1.15f),
                                     color = Ink,
                                     modifier = Modifier.wrapContentHeight(unbounded = true)
                                 )
