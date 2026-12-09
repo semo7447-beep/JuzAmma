@@ -58,31 +58,31 @@ fun surahUrl(server: String, surah: Int): String =
     server + String.format(Locale.US, "%03d.mp3", surah)
 
 // ===== ألوان التجويد =====
-// ألوان الإدغام وردي وبني، عشان ما تختلط بالأخضر اللي يحدد الآية اللي تنقرأ
 data class TajweedRule(val name: String, val color: Color)
 
 val tajweedRules = mapOf(
-    'h' to TajweedRule("همزة وصل", Color(0xFF9A9A9A)),
-    's' to TajweedRule("لا يُلفظ", Color(0xFF9A9A9A)),
-    'l' to TajweedRule("لام شمسية", Color(0xFF9A9A9A)),
-    'n' to TajweedRule("مد طبيعي", Color(0xFF537FFF)),
-    'p' to TajweedRule("مد جائز", Color(0xFF4050FF)),
-    'o' to TajweedRule("مد واجب", Color(0xFF2144C1)),
-    'm' to TajweedRule("مد لازم", Color(0xFF000EBC)),
-    'q' to TajweedRule("قلقلة", Color(0xFFDD0008)),
-    'c' to TajweedRule("إخفاء شفوي", Color(0xFFD500B7)),
-    'f' to TajweedRule("إخفاء", Color(0xFF9400A8)),
-    'w' to TajweedRule("إدغام شفوي", Color(0xFFE91E63)),
-    'i' to TajweedRule("إقلاب", Color(0xFF26BFFD)),
-    'a' to TajweedRule("إدغام بغنة", Color(0xFFC2185B)),
-    'u' to TajweedRule("إدغام بلا غنة", Color(0xFF8D5524)),
-    'd' to TajweedRule("إدغام متجانسين", Color(0xFFA1A1A1)),
-    'b' to TajweedRule("إدغام متقاربين", Color(0xFFA1A1A1)),
-    'g' to TajweedRule("غنة", Color(0xFFFF7E1E))
+    // كل حكم بلون مختلف تمامًا (مو درجات من نفس اللون)، وما فيه أخضر عشان ما يختلط بتحديد الآية
+    'q' to TajweedRule("قلقلة", Color(0xFFE53935)),          // أحمر
+    'g' to TajweedRule("غنة", Color(0xFFFB8C00)),            // برتقالي
+    'a' to TajweedRule("إدغام بغنة", Color(0xFFC9A800)),     // أصفر
+    'w' to TajweedRule("إدغام شفوي", Color(0xFF795548)),     // بني
+    'u' to TajweedRule("إدغام بلا غنة", Color(0xFF9E9D24)),  // زيتي
+    'c' to TajweedRule("إخفاء شفوي", Color(0xFFF06292)),     // وردي
+    'f' to TajweedRule("إخفاء", Color(0xFF8E24AA)),          // بنفسجي
+    'i' to TajweedRule("إقلاب", Color(0xFF00ACC1)),          // سماوي
+    'n' to TajweedRule("مد طبيعي", Color(0xFF1E88E5)),       // أزرق
+    'p' to TajweedRule("مد جائز", Color(0xFFD500F9)),        // فوشي
+    'o' to TajweedRule("مد واجب", Color(0xFF1A237E)),        // كحلي
+    'm' to TajweedRule("مد لازم", Color(0xFF880E4F)),        // عنابي
+    'd' to TajweedRule("إدغام متجانسين", Color(0xFF546E7A)), // رمادي مزرق
+    'b' to TajweedRule("إدغام متقاربين", Color(0xFFA1887F)), // بيج
+    'h' to TajweedRule("حروف لا تُنطق", Color(0xFFB0B0B0)),  // رمادي فاتح
+    's' to TajweedRule("حروف لا تُنطق", Color(0xFFB0B0B0)),
+    'l' to TajweedRule("حروف لا تُنطق", Color(0xFFB0B0B0))
 )
 
-// القواعد اللي تظهر في الشرح تحت أزرار التجويد
-val tajweedLegend = listOf('g', 'f', 'a', 'i', 'q', 'n', 'o', 'm')
+// كل الأحكام تظهر في الشرح تحت زر التجويد
+val tajweedLegend = listOf('g', 'a', 'w', 'u', 'b', 'd', 'f', 'c', 'i', 'q', 'n', 'p', 'o', 'm', 'h')
 
 private val tajweedTag = Regex("\\[([a-z])(?::\\d+)?\\[([^\\]]*)\\]")
 
