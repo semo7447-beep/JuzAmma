@@ -48,6 +48,10 @@ jobs:
             adb logcat -d > logcat-all.txt || true
             adb shell screencap -p /sdcard/screen.png
             adb pull /sdcard/screen.png screen.png || true
+            adb shell input tap 297 445
+            sleep 15
+            adb shell screencap -p /sdcard/tajweed.png
+            adb pull /sdcard/tajweed.png tajweed.png || true
             adb shell pidof com.waseem.juzamma > pid.txt || echo "NOT RUNNING" > pid.txt
 
       - name: Extract errors
@@ -67,3 +71,4 @@ jobs:
           files: |
             crash.txt
             screen.png
+            tajweed.png
