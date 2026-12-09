@@ -730,6 +730,8 @@ fun AppScreen(player: ExoPlayer) {
                     }
                     return WordLook(c, Color.Transparent)
                 }
+                // في التسميع: الآيات اللي برا المقطع ما تبان
+                if (tasmeeOn) return WordLook(Color.Transparent, Color.Transparent)
                 val inRange = tasmeeOn.not() && (whole || a in from..to)
                 val c = when {
                     !inRange -> Faded
@@ -743,6 +745,24 @@ fun AppScreen(player: ExoPlayer) {
                 tasmeeOn && basmalaCount > 0 ->
                     WordLook(if (tasmeeMatched >= basmalaCount) Correct else Color.Transparent, Color.Transparent)
                 else -> WordLook(Ink, if (currentAyah == 0 && !tasmeeOn) Highlight else Color.Transparent)
+            }
+
+            // في التسميع: نعرض الأسطر لين السطر اللي فيه الكلمة الجاية بس، فالنص ينكتب وأنت تقرأ
+            val shownLines = remember(mushafLines, tasmeeOn, tasmeeWords, tasmeeMatched, tasmeeErrorAt) {
+                if (!tasmeeOn || tasmeeWords.isEmpty()) mushafLines else {
+                    val done = tasmeeErrorAt == null && tasmeeMatched >= tasmeeWords.size
+                    val at = tasmeeWords[minOf(tasmeeErrorAt ?: tasmeeMatched, tasmeeWords.size - 1)]
+                    val lastAyah = tasmeeWords.last().ayah
+                    val end = when {
+                        done -> mushafLines.indexOfLast { l -> l.words.any { it.type == 'w' && it.ayah == lastAyah } }
+                        at.ayah == 0 -> mushafLines.indexOfFirst { it.isBasmala }
+                        else -> mushafLines.indexOfFirst { l -> l.words.any { it.type == 'w' && it.ayah == at.ayah && it.pos == at.word } }
+                    }.let { if (it < 0) mushafLines.size - 1 else it }
+                    mushafLines.filterIndexed { i, l ->
+                        i <= end && (l.isHeader || (l.isBasmala && basmalaCount > 0) ||
+                            l.words.any { it.type == 'w' && it.ayah in tasmeeAyahs })
+                    }
+                }
             }
 
             val mushafTarget = when {
@@ -815,7 +835,8 @@ fun AppScreen(player: ExoPlayer) {
                     ayat.isEmpty() -> CircularProgressIndicator(color = Yellow, modifier = Modifier.padding(40.dp))
                     useMushaf -> Box(Modifier.onGloballyPositioned { mushafY = it.positionInParent().y }) {
                         MushafSurah(
-                            lines = mushafLines,
+                            lines = shownLines,
+                            sizeLines = mushafLines,
                             scale = zoom,
                             look = { wordLook(it) },
                             basmalaLook = basmalaLook,

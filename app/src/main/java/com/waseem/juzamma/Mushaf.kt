@@ -127,13 +127,14 @@ fun MushafSurah(
     scale: Float,
     look: (MWord) -> WordLook,
     basmalaLook: WordLook,
-    ayahYs: MutableMap<Int, Float>
+    ayahYs: MutableMap<Int, Float>,
+    sizeLines: List<MLine> = lines // الأسطر اللي يتحسب منها حجم الخط (السورة كاملة)
 ) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val density = LocalDensity.current
         val widthPx = with(density) { maxWidth.toPx() }
         // الحجم الأساسي: أطول سطر في السورة يملأ العرض (نفس أسطر المصحف بالضبط)
-        val widest = (lines.filter { !it.isHeader && !it.isBasmala }.maxOfOrNull { it.width } ?: 17f)
+        val widest = (sizeLines.filter { !it.isHeader && !it.isBasmala }.maxOfOrNull { it.width } ?: 17f)
             .coerceAtLeast(12f)
         val fitPx = widthPx / (widest * 1.04f)
         val reflow = scale > 1.01f
