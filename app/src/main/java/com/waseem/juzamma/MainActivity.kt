@@ -207,6 +207,28 @@ fun AppScreen(player: ExoPlayer) {
     val from = (fromText.toIntOrNull() ?: 1).coerceIn(1, surah.ayahCount)
     val to = (toText.toIntOrNull() ?: from).coerceIn(from, surah.ayahCount)
     val whole = reciter.surahServer != null
+
+    // إسلام صبحي عنده السورة كاملة في ملف واحد بدون توقيت للآيات،
+    // فنحدد الآية تقريبيًا حسب مكان التشغيل وطول كل آية (عدد حروفها)
+    LaunchedEffect(isPlaying, whole, surah, ayat) {
+        if (!whole || !isPlaying || ayat.isEmpty()) return@LaunchedEffect
+        val weights = listOf(19f) + ayat.map { a -> a.keys.sumOf { it.length }.toFloat().coerceAtLeast(3f) }
+        val total = weights.sum()
+        while (true) {
+            val dur = player.duration
+            if (dur > 0) {
+                val frac = player.currentPosition.toFloat() / dur * total
+                var acc = 0f
+                var idx = weights.size - 1
+                for ((i, w) in weights.withIndex()) {
+                    acc += w
+                    if (frac < acc) { idx = i; break }
+                }
+                currentAyah = idx // ٠ = البسملة، ١ = الآية الأولى ...
+            }
+            kotlinx.coroutines.delay(300)
+        }
+    }
     val rangeKey = "${reciter.name}|${surah.number}|$from|$to"
 
     fun ayahItem(n: Int, r: Reciter = reciter, s: Surah = surah): MediaItem =
