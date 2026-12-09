@@ -58,6 +58,7 @@ fun surahUrl(server: String, surah: Int): String =
     server + String.format(Locale.US, "%03d.mp3", surah)
 
 // ===== ألوان التجويد =====
+// ألوان الإدغام وردي وبني، عشان ما تختلط بالأخضر اللي يحدد الآية اللي تنقرأ
 data class TajweedRule(val name: String, val color: Color)
 
 val tajweedRules = mapOf(
@@ -71,10 +72,10 @@ val tajweedRules = mapOf(
     'q' to TajweedRule("قلقلة", Color(0xFFDD0008)),
     'c' to TajweedRule("إخفاء شفوي", Color(0xFFD500B7)),
     'f' to TajweedRule("إخفاء", Color(0xFF9400A8)),
-    'w' to TajweedRule("إدغام شفوي", Color(0xFF58B800)),
+    'w' to TajweedRule("إدغام شفوي", Color(0xFFE91E63)),
     'i' to TajweedRule("إقلاب", Color(0xFF26BFFD)),
-    'a' to TajweedRule("إدغام بغنة", Color(0xFF169777)),
-    'u' to TajweedRule("إدغام بلا غنة", Color(0xFF169200)),
+    'a' to TajweedRule("إدغام بغنة", Color(0xFFC2185B)),
+    'u' to TajweedRule("إدغام بلا غنة", Color(0xFF8D5524)),
     'd' to TajweedRule("إدغام متجانسين", Color(0xFFA1A1A1)),
     'b' to TajweedRule("إدغام متقاربين", Color(0xFFA1A1A1)),
     'g' to TajweedRule("غنة", Color(0xFFFF7E1E))
