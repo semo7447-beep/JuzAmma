@@ -195,6 +195,8 @@ fun AppScreen(player: ExoPlayer) {
 
     // ===== تسجيل صوتك أثناء التسميع =====
     val recHolder = remember { arrayOfNulls<TasmeeRecorder>(1) }
+    // الجلسة الحالية بدأت تلقائيًا بعد ما خلصت اللي قبلها (مو بعد غلط أو أول التسميع)
+    val autoSession = remember { booleanArrayOf(false) }
     var recFileIndex by remember { mutableIntStateOf(0) }
     var recOk by remember { mutableStateOf(false) }          // التسجيل شغّال مع التسميع
     var recNote by remember { mutableStateOf("") }
@@ -423,13 +425,15 @@ fun AppScreen(player: ExoPlayer) {
         recHolder[0] = null
     }
 
-    fun listenTasmee() {
+    // preroll = نرجع نسمع بعد ما خلصت جلسة: ناخذ معها الكلام اللي قلته وهي تجهّز
+    fun listenTasmee(preroll: Boolean = false) {
         if (tasmeePaused) return // موقوف مؤقتًا: ما نسمع لين تضغط متابعة
+        autoSession[0] = preroll
         val intent = listenIntent(partial = true)
         val r = recHolder[0]
         if (recOk && r != null && android.os.Build.VERSION.SDK_INT >= 33) {
             // نعطي خدمة التعرّف نفس صوت التسجيل
-            r.newPipe()?.let { pfd ->
+            r.newPipe(preroll)?.let { pfd ->
                 intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, pfd)
                 intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
                 intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, android.media.AudioFormat.ENCODING_PCM_16BIT)
@@ -616,6 +620,11 @@ fun AppScreen(player: ExoPlayer) {
             val r2 = alignRecitation(tasmeeWords, skip, text, final)
             if (r2.errorAt == null || r2.errorAt > skip) { tasmeeStart = skip; r = r2 }
         }
+        // الجهاز رجع يسمع متأخر وما لحق أول كلمة، وأنت كمّلت صح بعدها: ما نحسبها غلط
+        if (r.errorAt != null && r.cutStart && autoSession[0] && tasmeeErrorAt == null) {
+            val r2 = alignRecitation(tasmeeWords, r.errorAt + 1, text, final)
+            if (r2.errorAt == null || r2.errorAt > r.errorAt + 1) { tasmeeStart = r.errorAt + 1; r = r2 }
+        }
         // إذا كان فيه غلط وقلت الكلمة الصحيحة، نشيل الغلط ونكمل
         tasmeeErrorAt?.let { if (r.matched > it) { tasmeeErrorAt = null; tasmeeWrong = "" } }
         // آية خلصت: نحفظ مكان صوتك فيها
@@ -648,7 +657,7 @@ fun AppScreen(player: ExoPlayer) {
             }
             final -> {
                 tasmeeStart = r.matched
-                listenTasmee()
+                listenTasmee(preroll = true)
             }
         }
     }
@@ -760,7 +769,7 @@ fun AppScreen(player: ExoPlayer) {
             ) {
                 tasmeeRetries++
                 tasmeeStart = tasmeeErrorAt ?: tasmeeMatched
-                listenTasmee()
+                listenTasmee(preroll = tasmeeErrorAt == null)
             } else {
                 tasmeeSpoken = "توقف الاستماع، اضغط متابعة"
             }
@@ -775,13 +784,15 @@ fun AppScreen(player: ExoPlayer) {
             override fun onBeginningOfSpeech() {}
             override fun onRmsChanged(rmsdB: Float) {}
             override fun onBufferReceived(buffer: ByteArray?) {}
-            override fun onEndOfSpeech() { listening = false }
+            override fun onEndOfSpeech() { listening = false; recHolder[0]?.markGap() }
             override fun onError(error: Int) {
                 listening = false
+                recHolder[0]?.markGap()
                 onSpeechError(error)
             }
             override fun onResults(results: Bundle?) {
                 listening = false
+                recHolder[0]?.markGap()
                 val options = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 if (!options.isNullOrEmpty()) onFinal(options)
             }

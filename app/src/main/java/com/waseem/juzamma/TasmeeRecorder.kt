@@ -8,8 +8,8 @@ import android.os.Build
 import android.os.ParcelFileDescriptor
 import java.io.File
 import java.io.FileOutputStream
-import java.io.OutputStream
 import java.io.RandomAccessFile
+import java.util.concurrent.LinkedBlockingQueue
 import kotlin.math.abs
 
 // يسجّل صوتك وأنت تسمّع، ونفس الصوت يوصل لخدمة التعرّف على الكلام عن طريق "أنبوب".
@@ -22,7 +22,12 @@ class TasmeeRecorder(private val file: File) {
     }
 
     @Volatile private var running = false
-    @Volatile private var pipeOut: OutputStream? = null
+    // الصوت يروح للأنبوب عن طريق طابور وخيط لحاله، عشان التسجيل ما يوقف أبدًا لو خدمة التعرّف وقفت تقرأ
+    @Volatile private var pipeQueue: LinkedBlockingQueue<ByteArray>? = null
+    private var lastReadSide: ParcelFileDescriptor? = null
+    // آخر ٣ ثواني من الصوت: لما يرجع التطبيق يسمع، نعطيه الكلام اللي قلته وهو يجهّز
+    private val ring = ArrayDeque<Pair<Long, ByteArray>>()
+    @Volatile private var gapAt = -1L
     @Volatile var samples = 0L
         private set
     @Volatile var loudSamples = 0L // عشان نعرف إذا التسجيل فعلًا فيه صوت
@@ -61,28 +66,59 @@ class TasmeeRecorder(private val file: File) {
                     if (abs(v) > 1200) loudSamples++
                 }
                 out.write(bytes, 0, 2 * n)
+                val chunk = bytes.copyOf(2 * n)
+                synchronized(ring) {
+                    ring.addLast(samples to chunk)
+                    while (ring.isNotEmpty() && samples - ring.first().first > RATE * 3L) ring.removeFirst()
+                }
                 samples += n
-                try { pipeOut?.write(bytes, 0, 2 * n) } catch (e: Exception) { pipeOut = null }
+                pipeQueue?.offer(chunk)
             }
             out.close()
         }.also { it.start() }
         return true
     }
 
+    // خدمة التعرّف خلصت جلستها: من هنا نحفظ الصوت عشان الجلسة الجاية
+    fun markGap() { if (running && gapAt < 0) gapAt = samples }
+
     // أنبوب جديد لكل جلسة استماع: نعطي طرف القراءة لخدمة التعرّف على الكلام
-    fun newPipe(): ParcelFileDescriptor? {
+    // preroll = نبدأ الأنبوب بالكلام اللي انقال بين الجلستين، عشان ما تضيع أول كلمة
+    fun newPipe(preroll: Boolean): ParcelFileDescriptor? {
         if (!running) return null
         closePipe()
         return try {
             val (readSide, writeSide) = ParcelFileDescriptor.createPipe()
-            pipeOut = ParcelFileDescriptor.AutoCloseOutputStream(writeSide)
+            val q = LinkedBlockingQueue<ByteArray>()
+            val from = gapAt
+            gapAt = -1L
+            if (preroll && from >= 0) synchronized(ring) {
+                val min = maxOf(from, samples - RATE * 5L / 2)
+                ring.filter { (start, b) -> start + b.size / 2 > min }.forEach { q.offer(it.second) }
+            }
+            Thread {
+                val out = ParcelFileDescriptor.AutoCloseOutputStream(writeSide)
+                try {
+                    while (true) {
+                        val c = q.take()
+                        if (c.isEmpty()) break
+                        out.write(c)
+                    }
+                } catch (e: Exception) { }
+                try { out.close() } catch (e: Exception) { }
+            }.apply { isDaemon = true }.start()
+            pipeQueue = q
+            lastReadSide = readSide
             readSide
         } catch (e: Exception) { null }
     }
 
     fun closePipe() {
-        try { pipeOut?.close() } catch (e: Exception) { }
-        pipeOut = null
+        pipeQueue?.offer(ByteArray(0))
+        pipeQueue = null
+        // نسخة القراءة اللي عندنا من الجلسة اللي قبل: نسكّرها عشان خيط الكتابة يوقف إذا الخدمة سكّرت نسختها
+        try { lastReadSide?.close() } catch (e: Exception) { }
+        lastReadSide = null
     }
 
     fun stop() {

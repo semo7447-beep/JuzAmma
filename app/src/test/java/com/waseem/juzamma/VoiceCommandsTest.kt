@@ -116,6 +116,33 @@ class VoiceCommandsTest {
         assertEquals("زَكَّىٰهَا", segs.joinToString("") { it.text })
     }
 
+    @Test fun recitationCutFirstLetters() {
+        // الجهاز قص "قـ" من "قل" وهو يرجع يسمع: نقبلها
+        val exp = words("قل", "اعوذ", "برب", "الناس")
+        assertNull(alignRecitation(exp, 0, "ل اعوذ برب الناس", true).errorAt)
+    }
+
+    @Test fun recitationRepeatedPreviousWord() {
+        // "الرحيم" انسمعت مرة ثانية أول الجلسة الجديدة: ما هي غلط
+        val exp = words("الرحمن", "الرحيم", "قل", "اعوذ")
+        val r = alignRecitation(exp, 2, "الرحيم قل اعوذ", true)
+        assertNull(r.errorAt)
+        assertEquals(4, r.matched)
+    }
+
+    @Test fun recitationMissedFirstWordIsCut() {
+        // الجهاز ما سمع "قل" أبدًا: نعرف إنها أول الجلسة، والكلمة اللي قالها تظهر صح
+        val exp = words("قل", "اعوذ", "برب", "الناس")
+        val r = alignRecitation(exp, 0, " اعوذ برب الناس", true)
+        assertEquals(0, r.errorAt)
+        assertTrue(r.cutStart)
+        assertEquals("اعوذ", r.wrongWord)
+        // نفس الشي في نص الجلسة: غلط عادي
+        val r2 = alignRecitation(exp, 0, "قل برب الناس", true)
+        assertEquals(1, r2.errorAt)
+        assertFalse(r2.cutStart)
+    }
+
     @Test fun recitationRejectsDifferentWord() {
         // "للكافرين" مو "للمطففين": لازم يحسبها غلط
         val exp = words("ويل", "للمطففين")

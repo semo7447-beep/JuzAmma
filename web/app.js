@@ -172,7 +172,7 @@ function newRec(mode) {
     if (mode === "tasmee" && S.tOn && !S.tPaused && !S.tSpeaking && S.tMatched < S.tWords.length && rec === r) {
       // يرجع يسمع تلقائيًا، من آخر كلمة صح
       S.tStart = S.tErr ?? S.tMatched;
-      if (S.tRetries++ < 8) setTimeout(listenTasmee, 250);
+      if (S.tRetries++ < 8) setTimeout(() => listenTasmee(S.tErr === null), 50);
       else S.tSpoken = "توقف الاستماع، اضغط متابعة";
     }
     render();
@@ -360,8 +360,10 @@ function stepPlayAyah(d) {
   stopClip(); S.playAyah = list[i]; render(true);
 }
 
-function listenTasmee() {
+// auto = رجع يسمع تلقائيًا بعد ما خلصت الجلسة اللي قبل
+function listenTasmee(auto = false) {
   if (!S.tOn || S.tPaused || S.tSpeaking) return;
+  S.tAuto = auto === true;
   const r = newRec("tasmee");
   if (!r) return;
   try { r.start(); } catch (e) {}
@@ -429,6 +431,11 @@ function onTasmeeSpeech(text, final) {
     const skip = S.tWords.findIndex(w => w.ayah !== 0);
     const r2 = alignRecitation(S.tWords, skip, text, final);
     if (r2.errorAt === null || r2.errorAt > skip) { S.tStart = skip; r = r2; }
+  }
+  // الجهاز رجع يسمع متأخر وما لحق أول كلمة، وأنت كمّلت صح بعدها: ما نحسبها غلط
+  if (r.errorAt !== null && r.cutStart && S.tAuto && S.tErr === null) {
+    const r2 = alignRecitation(S.tWords, r.errorAt + 1, text, final);
+    if (r2.errorAt === null || r2.errorAt > r.errorAt + 1) { S.tStart = r.errorAt + 1; r = r2; }
   }
   if (S.tErr !== null && r.matched > S.tErr) { S.tErr = null; S.tWrong = ""; }
   S.tMatched = r.matched;

@@ -84,7 +84,12 @@ function alignRecitation(expected, start, spokenRaw, final) {
     if (similar(w, e0)) { p++; i++; }
     else if (i + 1 < spoken.length && closeMatch(w + spoken[i + 1], e0)) { p++; i += 2; }
     else if (e1 && closeMatch(w, e0 + e1)) { p += 2; i++; }
-    else return { matched: p, errorAt: p, wrong: rawWords.filter(x => quranKey(x))[i] || w };
+    // أول الجلسة: الجهاز قص أول حرف أو حرفين من الكلمة
+    else if (i === 0 && w.length < e0.length && e0.length - w.length <= 2 && e0.endsWith(w)) { p++; i++; }
+    // أول الجلسة: آخر كلمة من اللي قبل انسمعت مرة ثانية
+    else if (i === 0 && p > 0 && similar(w, expected[p - 1].key)) i++;
+    else return { matched: p, errorAt: p, wrong: rawWords.filter(x => quranKey(x))[i] || w,
+      cutStart: i === 0 && !!e1 && similar(w, e1) };
   }
   return { matched: p, errorAt: null, wrong: null };
 }

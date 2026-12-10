@@ -267,11 +267,14 @@ data class TWord(val ayah: Int, val word: Int, val display: String, val key: Str
 // غلط في التسميع: رقم الكلمة، الآية، الكلمة الصحيحة، واللي قاله المستخدم
 data class Mistake(val index: Int, val ayah: Int, val correct: String, val said: String)
 
-data class TasmeeResult(val matched: Int, val errorAt: Int?, val wrongWord: String?)
+// cutStart = أول كلمة في الجلسة هي الكلمة اللي بعد المتوقعة: غالبًا الجهاز ما لحق يسمع أول كلمة
+data class TasmeeResult(val matched: Int, val errorAt: Int?, val wrongWord: String?, val cutStart: Boolean = false)
 
 // نقارن اللي قاله المستخدم بالكلمات المتوقعة، من كلمة البداية
 fun alignRecitation(expected: List<TWord>, start: Int, spokenRaw: String, final: Boolean): TasmeeResult {
-    val spoken = spokenRaw.split(Regex("\\s+")).map { quranKey(it) }.filter { it.isNotEmpty() }
+    // الكلمات كما انكتبت + مفاتيحها، بنفس الترتيب (عشان نعرض الكلمة الغلط صح)
+    val raw = spokenRaw.trim().split(Regex("\\s+")).filter { quranKey(it).isNotEmpty() }
+    val spoken = raw.map { quranKey(it) }
     val limit = if (final) spoken.size else spoken.size - 1 // آخر كلمة في النتيجة المؤقتة ممكن تتغير
     var p = start
     var i = 0
@@ -285,8 +288,12 @@ fun alignRecitation(expected: List<TWord>, start: Int, spokenRaw: String, final:
             // الجهاز أحيانًا يقسم كلمة لكلمتين أو يدمج كلمتين في وحدة: نقبلها بس إذا كانت مطابقة تقريبًا
             i + 1 < spoken.size && closeMatch(w + spoken[i + 1], e0) -> { p++; i += 2 }
             e1 != null && closeMatch(w, e0 + e1) -> { p += 2; i++ }
+            // أول الجلسة: الجهاز ممكن يقص أول حرف أو حرفين من الكلمة وهو يرجع يسمع
+            i == 0 && w.length < e0.length && e0.length - w.length <= 2 && e0.endsWith(w) -> { p++; i++ }
+            // أول الجلسة: آخر كلمة من اللي قبل انسمعت مرة ثانية، ما هي غلط
+            i == 0 && p > 0 && similar(w, exp(p - 1)!!) -> i++
             // ما نتخطى أي كلمة: إذا ما تطابقت فهي غلط
-            else -> return TasmeeResult(p, p, spokenRaw.split(Regex("\\s+")).getOrNull(i) ?: w)
+            else -> return TasmeeResult(p, p, raw.getOrNull(i) ?: w, cutStart = i == 0 && e1 != null && similar(w, e1))
         }
     }
     return TasmeeResult(p, null, null)
