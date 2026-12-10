@@ -695,11 +695,13 @@ fun AppScreen(player: ExoPlayer) {
     LaunchedEffect(listening) { if (!listening) player.volume = 1f }
 
     var pendingTasmee by remember { mutableStateOf(false) }
+    // التسميع بالتجويد معرّف تحت، فنحفظ له مرجع هنا
+    val startTjRef = remember { mutableStateOf<() -> Unit>({}) }
     val micPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (!granted) lastHeard = "لازم تسمح للتطبيق باستخدام الميكروفون"
-        else if (pendingTasmee) { if (tajweed) startTajweedPractice() else startTasmee() }
+        else if (pendingTasmee) { if (tajweed) startTjRef.value() else startTasmee() }
         else startListening()
         pendingTasmee = false
     }
@@ -785,6 +787,8 @@ fun AppScreen(player: ExoPlayer) {
         tjOn = true
         tjGo(if (from == 1) 0 else from)
     }
+
+    startTjRef.value = { startTajweedPractice() }
 
     fun endTajweedPractice() {
         tjStopRecording()
