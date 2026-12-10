@@ -74,25 +74,25 @@ fun multiRangeFor(s: Surah, from: Surah, fromAyah: String, to: Surah, toAyah: St
 data class TajweedRule(val name: String, val color: Color)
 
 val tajweedRules = mapOf(
-    // ألوان الأحكام اللي اختارها وسيم
+    // ألوان وسيم، مع تعديل بسيط عشان ما يتشابه لونين
     'm' to TajweedRule("مد لازم", Color(0xFF8B0000)),          // أحمر داكن جدًا
     'o' to TajweedRule("مد واجب", Color(0xFFE74C3C)),          // أحمر ناصع
     'p' to TajweedRule("مد جائز", Color(0xFFE67E22)),          // برتقالي محمر
-    'n' to TajweedRule("مد طبيعي", Color(0xFFF1C40F)),         // أصفر ذهبي
+    'n' to TajweedRule("مد طبيعي", Color(0xFFD4AC0D)),         // أصفر ذهبي
     'q' to TajweedRule("قلقلة", Color(0xFF3498DB)),            // أزرق سماوي
-    'i' to TajweedRule("إقلاب", Color(0xFF1ABC9C)),            // فيروزي
-    'a' to TajweedRule("إدغام بغنة", Color(0xFFC0392B)),       // وردي غامق
+    'i' to TajweedRule("إقلاب", Color(0xFF1F3A93)),            // كحلي
+    'a' to TajweedRule("إدغام بغنة", Color(0xFFE91E8C)),       // وردي فاقع
     'u' to TajweedRule("إدغام بغير غنة", Color(0xFF7F8C8D)),   // رمادي غامق
     'f' to TajweedRule("إخفاء", Color(0xFF9B59B6)),            // بنفسجي
     'g' to TajweedRule("غنة", Color(0xFF16A085)),              // تركواز غامق
-    // أحكام ما كانت في قائمتك، خليتها على ألوانها
+    // أحكام ما كانت في قائمتك
     'w' to TajweedRule("إدغام شفوي", Color(0xFF795548)),       // بني
-    'c' to TajweedRule("إخفاء شفوي", Color(0xFFF06292)),       // وردي
-    'd' to TajweedRule("إدغام متجانسين", Color(0xFF546E7A)),   // رمادي مزرق
+    'c' to TajweedRule("إخفاء شفوي", Color(0xFF808000)),       // زيتوني
+    'd' to TajweedRule("إدغام متجانسين", Color(0xFF34495E)),   // رمادي أزرق غامق
     'b' to TajweedRule("إدغام متقاربين", Color(0xFFA1887F)),   // بيج
-    'h' to TajweedRule("حرف لا يُنطق", Color(0xFF95A5A6)),     // رمادي باهت
-    's' to TajweedRule("حرف لا يُنطق", Color(0xFF95A5A6)),
-    'l' to TajweedRule("حرف لا يُنطق", Color(0xFF95A5A6))
+    'h' to TajweedRule("حرف لا يُنطق", Color(0xFFBDC3C7)),     // رمادي فاتح
+    's' to TajweedRule("حرف لا يُنطق", Color(0xFFBDC3C7)),
+    'l' to TajweedRule("حرف لا يُنطق", Color(0xFFBDC3C7))
 )
 
 // كل الأحكام تظهر في الشرح تحت زر التجويد
