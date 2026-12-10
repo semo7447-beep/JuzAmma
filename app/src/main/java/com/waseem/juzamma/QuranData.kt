@@ -57,6 +57,19 @@ fun ayahUrl(reciter: Reciter, surah: Int, ayah: Int): String =
 fun surahUrl(server: String, surah: Int): String =
     server + String.format(Locale.US, "%03d.mp3", surah)
 
+// ===== قراءة عدة سور =====
+// ترتيب السور: من الناس إلى الكافرون يمشي تنازلي، ومن النبأ إلى الناس تصاعدي
+fun multiOrder(from: Surah, to: Surah): List<Surah> =
+    if (from.number >= to.number) juzAmma.filter { it.number in to.number..from.number }.sortedByDescending { it.number }
+    else juzAmma.filter { it.number in from.number..to.number }
+
+// مقطع الآيات لكل سورة: أول سورة تبدأ من آيتها، وآخر سورة تنتهي عند آيتها، والباقي كامل
+fun multiRangeFor(s: Surah, from: Surah, fromAyah: String, to: Surah, toAyah: String): Pair<Int, Int> {
+    val f = if (s == from) (fromAyah.toIntOrNull() ?: 1).coerceIn(1, s.ayahCount) else 1
+    val t = if (s == to) (toAyah.toIntOrNull() ?: s.ayahCount).coerceIn(f, s.ayahCount) else s.ayahCount
+    return f to t
+}
+
 // ===== ألوان التجويد =====
 data class TajweedRule(val name: String, val color: Color)
 

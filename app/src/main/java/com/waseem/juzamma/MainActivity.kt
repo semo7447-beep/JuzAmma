@@ -8,6 +8,9 @@ import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
+import kotlinx.coroutines.launch
+import java.util.Locale
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -158,6 +161,16 @@ fun AppScreen(player: ExoPlayer) {
     var currentAyah by remember { mutableIntStateOf(-1) } // 0 = البسملة
     var playError by remember { mutableStateOf(false) }
     var surahMenu by remember { mutableStateOf(false) }
+
+    // ===== قراءة عدة سور: من سورة/آية إلى سورة/آية، أو الجزء كامل =====
+    var multiOn by remember { mutableStateOf(false) }
+    var mFromSurah by remember { mutableStateOf(juzAmma.last()) }        // الناس
+    var mFromAyah by remember { mutableStateOf("1") }
+    var mToSurah by remember { mutableStateOf(juzAmma.first { it.number == 109 }) } // الكافرون
+    var mToAyah by remember { mutableStateOf("2") }
+    var announce by remember { mutableStateOf(true) } // يقول اسم السورة قبل ما يبدأها
+    var preparing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     var listening by remember { mutableStateOf(false) }
     var lastHeard by remember { mutableStateOf("") }
 
@@ -196,7 +209,22 @@ fun AppScreen(player: ExoPlayer) {
                 isPlaying = playing
             }
             override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
-                currentAyah = item?.mediaId?.toIntOrNull() ?: -1
+                val id = item?.mediaId ?: ""
+                if (id.contains(':')) {
+                    // قراءة عدة سور: نعرض السورة اللي تنقرأ الحين
+                    val sn = id.substringBefore(':').toIntOrNull() ?: 0
+                    val a = id.substringAfter(':').toIntOrNull() ?: -1
+                    juzAmma.firstOrNull { it.number == sn }?.let { ns ->
+                        if (ns != surah) {
+                            surah = ns
+                            val (f, t) = multiRangeFor(ns, mFromSurah, mFromAyah, mToSurah, mToAyah)
+                            fromText = f.toString(); toText = t.toString()
+                        }
+                    }
+                    currentAyah = if (a >= 0) a else -1
+                } else {
+                    currentAyah = id.toIntOrNull() ?: -1
+                }
             }
             override fun onPlayerError(error: PlaybackException) {
                 playError = true
@@ -277,9 +305,58 @@ fun AppScreen(player: ExoPlayer) {
         }
     }
 
+    // صوت يقول اسم السورة (من محرك النطق في الجوال)
+    val tts = remember { mutableStateOf<TextToSpeech?>(null) }
+    DisposableEffect(Unit) {
+        var engine: TextToSpeech? = null
+        engine = TextToSpeech(context) { status ->
+            if (status == TextToSpeech.SUCCESS) {
+                engine?.language = Locale("ar")
+                tts.value = engine
+            }
+        }
+        onDispose { engine?.shutdown() }
+    }
+
+    val multiKey = "multi|${reciter.name}|${mFromSurah.number}|$mFromAyah|${mToSurah.number}|$mToAyah|$announce"
+
+    fun startMulti() {
+        if (preparing) return
+        preparing = true
+        playError = false
+        stopPlaying()
+        scope.launch {
+            val order = multiOrder(mFromSurah, mToSurah)
+            val items = mutableListOf<MediaItem>()
+            for (s in order) {
+                val (f, t) = multiRangeFor(s, mFromSurah, mFromAyah, mToSurah, mToAyah)
+                if (announce) {
+                    synthSurahName(context, tts.value, s)?.let {
+                        items += MediaItem.Builder().setUri(android.net.Uri.fromFile(it)).setMediaId("${s.number}:-2").build()
+                    }
+                }
+                val server = reciter.surahServer
+                if (server != null) {
+                    items += MediaItem.Builder().setUri(surahUrl(server, s.number)).setMediaId("${s.number}:-1").build()
+                } else {
+                    if (f == 1) items += MediaItem.Builder().setUri(ayahUrl(reciter, 1, 1)).setMediaId("${s.number}:0").build()
+                    for (a in f..t) items += MediaItem.Builder().setUri(ayahUrl(reciter, s.number, a)).setMediaId("${s.number}:$a").build()
+                }
+            }
+            player.setMediaItems(items)
+            player.repeatMode = if (loop) Player.REPEAT_MODE_ALL else Player.REPEAT_MODE_OFF
+            player.prepare()
+            player.play()
+            playingKey = multiKey
+            preparing = false
+        }
+    }
+
     fun onPlayPause() {
         if (isPlaying) {
             player.pause()
+        } else if (multiOn) {
+            if (playingKey == multiKey && player.playbackState == Player.STATE_READY) player.play() else startMulti()
         } else if (playingKey == rangeKey && player.playbackState == Player.STATE_READY) {
             player.play()
         } else {
@@ -998,7 +1075,46 @@ fun AppScreen(player: ExoPlayer) {
                         }
                     }
 
+                    // سورة وحدة أو عدة سور
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ModeTab("سورة وحدة", !multiOn, Modifier.weight(1f)) { if (multiOn) { stopPlaying(); multiOn = false } }
+                        ModeTab("عدة سور", multiOn, Modifier.weight(1f)) { if (!multiOn) { stopPlaying(); multiOn = true } }
+                    }
+                    if (multiOn) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
+                            SurahPicker("من سورة", mFromSurah, Modifier.weight(1.4f)) { mFromSurah = it; mFromAyah = "1" }
+                            AyahField("آية", mFromAyah, !whole, Modifier.weight(1f)) { mFromAyah = it }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
+                            SurahPicker("إلى سورة", mToSurah, Modifier.weight(1.4f)) { mToSurah = it; mToAyah = it.ayahCount.toString() }
+                            AyahField("آية", mToAyah, !whole, Modifier.weight(1f)) { mToAyah = it }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ModeTab("الجزء كامل", false, Modifier.weight(1f)) {
+                                mFromSurah = juzAmma.first(); mFromAyah = "1"
+                                mToSurah = juzAmma.last(); mToAyah = juzAmma.last().ayahCount.toString()
+                            }
+                            ModeTab("⇅ عكس الترتيب", false, Modifier.weight(1f)) {
+                                val fs = mFromSurah; val fa = mFromAyah
+                                mFromSurah = mToSurah; mFromAyah = "1"
+                                mToSurah = fs; mToAyah = fs.ayahCount.toString()
+                                if (fa != "1") mToAyah = fs.ayahCount.toString()
+                            }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Switch(
+                                checked = announce, onCheckedChange = { announce = it },
+                                colors = SwitchDefaults.colors(checkedTrackColor = Yellow, checkedThumbColor = Ink)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("يقول اسم السورة قبل ما يبدأها", color = PanelText, fontSize = 14.sp)
+                        }
+                        Text(
+                            if (preparing) "جاري التجهيز…"
+                            else "${mFromSurah.name} ${arabicDigits(mFromAyah.toIntOrNull() ?: 1)} ← ${mToSurah.name} ${arabicDigits(mToAyah.toIntOrNull() ?: 1)} · ${arabicDigits(multiOrder(mFromSurah, mToSurah).size)} سور",
+                            color = PanelMuted, fontSize = 13.sp
+                        )
+                    } else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         AyahField("من آية", fromText, !whole, Modifier.weight(1f)) { fromText = it }
                         AyahField("إلى آية", toText, !whole, Modifier.weight(1f)) { toText = it }
                     }
@@ -1023,7 +1139,7 @@ fun AppScreen(player: ExoPlayer) {
 
                         Button(
                             onClick = { addNextAyah() },
-                            enabled = !whole,
+                            enabled = !whole && !multiOn,
                             modifier = Modifier.weight(1f).height(46.dp),
                             shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = PanelSoft, contentColor = PanelText)
@@ -1048,6 +1164,8 @@ fun AppScreen(player: ExoPlayer) {
                     Text(
                         when {
                             playError -> "تعذر التشغيل، تأكد من الإنترنت"
+                            multiOn && loop -> "يكرر السور حتى توقفه"
+                            multiOn -> "يقرأ السور مرة واحدة"
                             whole && loop -> "يكرر السورة كاملة حتى توقفه"
                             whole -> "يقرأ السورة كاملة مرة واحدة"
                             loop -> "يكرر ${arabicDigits(from)}–${arabicDigits(to)} حتى توقفه"
@@ -1269,6 +1387,48 @@ fun TasmeePanel(
         }
         TasmeeButton("الآية السابقة", Modifier.weight(1f), onBack)
         TasmeeButton("من البداية", Modifier.weight(1f), onRestart)
+    }
+}
+
+// تبويب صغير في اللوحة السوداء
+@Composable
+fun ModeTab(label: String, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    Box(
+        modifier
+            .height(42.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (on) Yellow else PanelSoft)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) { Text(label, color = if (on) Ink else PanelText, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1) }
+}
+
+// اختيار سورة من قائمة
+@Composable
+fun SurahPicker(label: String, value: Surah, modifier: Modifier, onPick: (Surah) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Column(modifier) {
+        Text(label, color = PanelMuted, fontSize = 12.sp)
+        Box {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .border(1.dp, Color(0xFF5A4E2C), RoundedCornerShape(12.dp))
+                    .clickable { open = true }
+                    .padding(horizontal = 10.dp),
+                contentAlignment = Alignment.CenterStart
+            ) { Text("${value.name} ▾", color = PanelText, fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1) }
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                juzAmma.forEach { s ->
+                    DropdownMenuItem(
+                        text = { Text("${arabicDigits(s.number)}. ${s.name}") },
+                        onClick = { open = false; onPick(s) }
+                    )
+                }
+            }
+        }
     }
 }
 

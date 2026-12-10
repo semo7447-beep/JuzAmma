@@ -123,6 +123,15 @@ class VoiceCommandsTest {
         assertEquals(1, r.errorAt)
     }
 
+    @Test fun multiSurahNasToKafirun() {
+        val nas = juzAmma.last()
+        val kafirun = juzAmma.first { it.number == 109 }
+        val order = multiOrder(nas, kafirun)
+        assertEquals(listOf(114, 113, 112, 111, 110, 109), order.map { it.number })
+        assertEquals(1 to 6, multiRangeFor(nas, nas, "1", kafirun, "2"))
+        assertEquals(1 to 2, multiRangeFor(kafirun, nas, "1", kafirun, "2"))
+    }
+
     @Test fun nonsenseNotUnderstood() {
         assertFalse(p("كيف حالك").understood)
     }
