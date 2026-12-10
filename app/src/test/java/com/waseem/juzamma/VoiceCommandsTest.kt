@@ -132,6 +132,29 @@ class VoiceCommandsTest {
         assertEquals(1 to 2, multiRangeFor(kafirun, nas, "1", kafirun, "2"))
     }
 
+    @Test fun voiceMultiSurah() {
+        val c = p("اقرأ من سورة الناس إلى الكافرون آية رقم أربعة")
+        assertTrue(c.isMulti)
+        assertEquals(114, c.multiFrom?.number)
+        assertEquals(109, c.multiTo?.number)
+        assertEquals(1, c.multiFromAyah)
+        assertEquals(4, c.multiToAyah)
+        assertNull(c.surah)
+    }
+
+    @Test fun voiceMultiSurahWhole() {
+        val c = p("من الناس الى الكافرون")
+        assertTrue(c.isMulti)
+        assertEquals(6, c.multiToAyah)
+    }
+
+    @Test fun voiceWholeJuz() {
+        val c = p("اقرأ جزء عم كامل")
+        assertTrue(c.isMulti)
+        assertEquals(78, c.multiFrom?.number)
+        assertEquals(114, c.multiTo?.number)
+    }
+
     @Test fun nonsenseNotUnderstood() {
         assertFalse(p("كيف حالك").understood)
     }

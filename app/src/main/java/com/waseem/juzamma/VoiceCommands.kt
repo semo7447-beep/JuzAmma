@@ -14,8 +14,14 @@ data class VoiceCommand(
     val zoom: Int = 0,
     val addAyah: Boolean = false,
     val pause: Boolean = false,
-    val play: Boolean = false
+    val play: Boolean = false,
+    // قراءة عدة سور: "من سورة الناس إلى الكافرون آية ٤" أو "الجزء كامل"
+    val multiFrom: Surah? = null,
+    val multiFromAyah: Int? = null,
+    val multiTo: Surah? = null,
+    val multiToAyah: Int? = null
 ) {
+    val isMulti: Boolean get() = multiFrom != null && multiTo != null
     val understood: Boolean get() = this != VoiceCommand()
     val hasRange: Boolean get() = from != null || to != null
 }
@@ -40,6 +46,37 @@ fun parseVoiceCommand(raw: String, current: Surah): VoiceCommand {
         }
         .maxByOrNull { it.name.length }
     val count = (surah ?: current).ayahCount
+
+    // ===== عدة سور =====
+    // نرتّب السور حسب مكانها في الجملة: أول سورة = البداية، والثانية = النهاية
+    val tWords = t.split(Regex("\\s+")).filter { it.isNotEmpty() }
+    fun surahAt(w: String) = juzAmma.filter { s ->
+        val key = normalizeArabic(s.name).removePrefix("ال")
+        w == key || (w.endsWith(key) && w.length <= key.length + 3)
+    }.maxByOrNull { it.name.length }
+    val found = mutableListOf<Pair<Int, Surah>>()
+    tWords.forEachIndexed { i, w -> surahAt(w)?.let { s -> if (found.none { it.second == s }) found += i to s } }
+    var multiFrom: Surah? = null
+    var multiTo: Surah? = null
+    var multiFromAyah: Int? = null
+    var multiToAyah: Int? = null
+    if ((has("الجزء", "جزء عم", "جزء عمه") || words.any { it == "جزء" }) && has("كامل", "كله", "كلها")) {
+        val reverse = has("الناس الي", "من الناس", "عكس", "بالعكس", "من الاخر")
+        multiFrom = if (reverse) juzAmma.last() else juzAmma.first()
+        multiTo = if (reverse) juzAmma.first() else juzAmma.last()
+        multiFromAyah = 1
+        multiToAyah = multiTo.ayahCount
+    } else if (found.size >= 2) {
+        val (i1, s1) = found[0]
+        val (i2, s2) = found[1]
+        multiFrom = s1
+        multiTo = s2
+        val numsBetween = (i1 + 1 until i2).mapNotNull { tWords[it].toIntOrNull() }
+        val numsAfter = (i2 + 1 until tWords.size).mapNotNull { tWords[it].toIntOrNull() }
+        multiFromAyah = numsBetween.firstOrNull()?.coerceIn(1, s1.ayahCount) ?: 1
+        multiToAyah = numsAfter.firstOrNull()?.coerceIn(1, s2.ayahCount) ?: s2.ayahCount
+    }
+    val isMulti = multiFrom != null
 
     // ===== القارئ =====
     var reciterIndex: Int? = null
@@ -122,13 +159,18 @@ fun parseVoiceCommand(raw: String, current: Surah): VoiceCommand {
         zoom = zoom,
         addAyah = addAyah,
         pause = pause,
-        play = play
-    )
+        play = play,
+        multiFrom = multiFrom,
+        multiFromAyah = multiFromAyah,
+        multiTo = multiTo,
+        multiToAyah = multiToAyah
+    ).let { if (it.isMulti) it.copy(surah = null, from = null, to = null) else it }
 }
 
 // وصف قصير للي فهمه التطبيق، يطلع تحت الأزرار
 fun describeCommand(c: VoiceCommand): String {
     val parts = mutableListOf<String>()
+    if (c.isMulti) parts += "من ${c.multiFrom!!.name} ${arabicDigits(c.multiFromAyah ?: 1)} إلى ${c.multiTo!!.name} ${arabicDigits(c.multiToAyah ?: 1)}"
     c.surah?.let { parts += "سورة ${it.name}" }
     if (c.from != null && c.to != null) {
         parts += if (c.from == c.to) "آية ${arabicDigits(c.from)}"

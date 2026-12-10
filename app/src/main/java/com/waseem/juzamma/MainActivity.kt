@@ -569,6 +569,20 @@ fun AppScreen(player: ExoPlayer) {
     // ===== الأوامر الصوتية =====
     // جملة وحدة ممكن فيها أكثر من أمر، ننفذها كلها مع بعض
     fun applyCommand(c: VoiceCommand) {
+        // عدة سور: نحوّل للتبويب ونبدأ القراءة على طول
+        if (c.isMulti) {
+            c.reciterIndex?.let { if (reciters[it] != reciter) { stopPlaying(); reciter = reciters[it] } }
+            if (c.nextReciter) { stopPlaying(); reciter = reciters[(reciters.indexOf(reciter) + 1) % reciters.size] }
+            c.loop?.let { loop = it }
+            tasmeeOn = false
+            multiOn = true
+            mFromSurah = c.multiFrom!!
+            mFromAyah = (c.multiFromAyah ?: 1).toString()
+            mToSurah = c.multiTo!!
+            mToAyah = (c.multiToAyah ?: c.multiTo.ayahCount).toString()
+            if (!c.pause) startMulti()
+            return
+        }
         val newSurah = c.surah ?: surah
         val surahChanged = newSurah != surah
         var newReciter = reciter
