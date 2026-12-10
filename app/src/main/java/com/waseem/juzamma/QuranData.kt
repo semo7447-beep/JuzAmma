@@ -94,7 +94,6 @@ val tajweedRules = mapOf(
     's' to TajweedRule("حرف لا يُنطق", Color(0xFF95A5A6)),
     'l' to TajweedRule("حرف لا يُنطق", Color(0xFF95A5A6))
 )
-)
 
 // كل الأحكام تظهر في الشرح تحت زر التجويد
 val tajweedLegend = listOf('m', 'o', 'p', 'n', 'q', 'i', 'a', 'u', 'f', 'g', 'w', 'c', 'd', 'b', 'h')
