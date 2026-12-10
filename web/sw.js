@@ -1,5 +1,5 @@
 // يحفظ ملفات التطبيق عشان يفتح بسرعة وبدون إنترنت (الصوت يحتاج إنترنت)
-const CACHE = "juzamma-v6";
+const CACHE = "juzamma-v7";
 const FILES = [
   "./", "index.html", "style.css", "quran.js", "app.js", "manifest.json",
   "data/mushaf30.json", "data/juz30.json",
