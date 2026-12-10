@@ -240,7 +240,8 @@ fun similar(a: String, b: String): Boolean {
     if (a.isEmpty() || b.isEmpty()) return false
     val d = distance(a, b)
     val len = maxOf(a.length, b.length)
-    return if (len <= 3) d <= 1 else d <= (len * 0.4).toInt()
+    // أدق: فرق حرف لكل ٤ حروف تقريبًا، عشان ما يقبل كلمة ثانية بالغلط
+    return if (len <= 3) d <= 1 else d <= maxOf(1, (len * 0.25).toInt())
 }
 
 // مطابقة شبه تامة (فرق حرف واحد بس)
@@ -248,6 +249,9 @@ fun closeMatch(a: String, b: String): Boolean = a == b || (a.isNotEmpty() && b.i
 
 // كلمة متوقعة في التسميع
 data class TWord(val ayah: Int, val word: Int, val display: String, val key: String)
+
+// غلط في التسميع: رقم الكلمة، الآية، الكلمة الصحيحة، واللي قاله المستخدم
+data class Mistake(val index: Int, val ayah: Int, val correct: String, val said: String)
 
 data class TasmeeResult(val matched: Int, val errorAt: Int?, val wrongWord: String?)
 

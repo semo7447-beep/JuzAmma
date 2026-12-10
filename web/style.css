@@ -117,3 +117,7 @@ button { font: inherit; color: inherit; border: 0; cursor: pointer; }
   border-bottom: 1px solid #F3ECD8; font-size: 17px; }
 .sheet-items button.on { background: #FFF3C4; font-weight: 800; }
 [hidden] { display: none !important; }
+
+/* زر دائري ومكتوب تحته */
+.cap { display: flex; flex-direction: column; align-items: center; gap: 3px; }
+.cap span { font-size: 11px; color: var(--panel-muted); white-space: nowrap; }

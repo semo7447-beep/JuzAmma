@@ -172,6 +172,8 @@ fun AppScreen(player: ExoPlayer) {
     var tasmeeRetries by remember { mutableIntStateOf(0) }
     var speakingWord by remember { mutableStateOf(false) }
     var tasmeePaused by remember { mutableStateOf(false) }
+    // سجل أخطاء التسميع: كل كلمة غلطت فيها، وش قلت، والصحيح
+    val tasmeeMistakes = remember { mutableStateListOf<Mistake>() }
 
     // نص المصحف من داخل التطبيق، ما يحتاج إنترنت
     var mushafLines by remember { mutableStateOf<List<MLine>>(emptyList()) }
@@ -389,6 +391,7 @@ fun AppScreen(player: ExoPlayer) {
         tasmeeSpoken = ""
         tasmeeRetries = 0
         tasmeePaused = false
+        tasmeeMistakes.clear()
         tasmeeOn = true
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
             tasmeeSpoken = "جوالك ما فيه خدمة التعرّف على الصوت. ثبّت تطبيق قوقل (Google) وفعّل الكتابة بالصوت"
@@ -460,6 +463,11 @@ fun AppScreen(player: ExoPlayer) {
             r.errorAt != null -> {
                 tasmeeErrorAt = r.errorAt
                 tasmeeWrong = r.wrongWord ?: ""
+                // نسجل الغلط مرة وحدة لكل كلمة
+                if (tasmeeMistakes.lastOrNull()?.index != r.errorAt) {
+                    val w = tasmeeWords[r.errorAt]
+                    tasmeeMistakes += Mistake(r.errorAt, w.ayah, w.display, tasmeeWrong)
+                }
                 sayCorrectWord(r.errorAt)
             }
             r.matched >= tasmeeWords.size -> {
@@ -957,6 +965,7 @@ fun AppScreen(player: ExoPlayer) {
                     from = from, to = to,
                     speaking = speakingWord,
                     paused = tasmeePaused,
+                    mistakes = tasmeeMistakes,
                     onPause = { pauseTasmee() },
                     onContinue = { continueTasmee() },
                     onBack = { backTasmee() },
@@ -1046,15 +1055,13 @@ fun AppScreen(player: ExoPlayer) {
                         },
                         color = PanelMuted, fontSize = 13.sp, modifier = Modifier.weight(1f)
                     )
-                    Box(
-                        Modifier.size(46.dp).clip(CircleShape).background(PanelSoft).clickable { stopPlaying() },
-                        contentAlignment = Alignment.Center
-                    ) { Text("■", color = PanelText, fontSize = 18.sp) }
+                    CircleAction("■", "إيقاف", big = false) { stopPlaying() }
                     Spacer(Modifier.width(10.dp))
-                    Box(
-                        Modifier.size(62.dp).clip(CircleShape).background(Yellow).clickable { onPlayPause() },
-                        contentAlignment = Alignment.Center
-                    ) { Text(if (isPlaying) "❚❚" else "▶", color = Ink, fontSize = 22.sp, fontWeight = FontWeight.Bold) }
+                    CircleAction(
+                        if (isPlaying) "❚❚" else "▶",
+                        if (isPlaying) "إيقاف مؤقت" else "تشغيل",
+                        big = true
+                    ) { onPlayPause() }
                 }
             }
         }
@@ -1169,6 +1176,7 @@ fun TasmeePanel(
     to: Int,
     speaking: Boolean,
     paused: Boolean,
+    mistakes: List<Mistake>,
     onPause: () -> Unit,
     onContinue: () -> Unit,
     onBack: () -> Unit,
@@ -1209,7 +1217,11 @@ fun TasmeePanel(
                 color = Highlight, fontFamily = QuranFont, fontSize = 22.sp
             )
         }
-        done -> Text("أحسنت! سمّعت المقطع كامل بدون خطأ", color = Highlight, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+        done -> Text(
+            if (mistakes.isEmpty()) "أحسنت! سمّعت المقطع كامل بدون خطأ"
+            else "خلّصت المقطع، وعدد أخطائك ${arabicDigits(mistakes.size)}",
+            color = if (mistakes.isEmpty()) Highlight else Yellow, fontWeight = FontWeight.Bold, fontSize = 15.sp
+        )
         else -> Text(
             when {
                 paused -> "موقوف مؤقتًا، اضغط متابعة وكمّل من مكانك"
@@ -1222,27 +1234,63 @@ fun TasmeePanel(
     if (spoken.isNotEmpty() && errorAt == null && !done) {
         Text(if (spoken.startsWith("جوالك")) spoken else "سمعت: $spoken", color = PanelMuted, fontSize = 13.sp)
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (!done && !paused && (listening || speaking)) {
-            Button(
-                onClick = onPause,
-                modifier = Modifier.weight(1f).height(46.dp),
-                shape = RoundedCornerShape(14.dp),
-                contentPadding = PaddingValues(horizontal = 4.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Yellow, contentColor = Ink)
-            ) { Text("إيقاف مؤقت", fontWeight = FontWeight.ExtraBold, maxLines = 1) }
+
+    // ===== سجل الأخطاء =====
+    Text(
+        if (mistakes.isEmpty()) "الأخطاء: ٠" else "الأخطاء: ${arabicDigits(mistakes.size)}",
+        color = if (mistakes.isEmpty()) Highlight else Color(0xFFFF8A80),
+        fontWeight = FontWeight.ExtraBold, fontSize = 15.sp
+    )
+    mistakes.forEachIndexed { i, m ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "${arabicDigits(i + 1)}. ${if (m.ayah == 0) "البسملة" else "آية ${arabicDigits(m.ayah)}"}:  ",
+                color = PanelMuted, fontSize = 13.sp
+            )
+            if (m.said.isNotEmpty()) {
+                Text("قلت «${m.said}»", color = Color(0xFFFF8A80), fontSize = 13.sp)
+                Text("  ←  ", color = PanelMuted, fontSize = 13.sp)
+            }
+            Text("الصحيح ", color = PanelMuted, fontSize = 13.sp)
+            Text(m.correct, color = Highlight, fontFamily = QuranFont, fontSize = 17.sp)
         }
-        if (!done && (paused || (!listening && !speaking))) {
-            Button(
-                onClick = onContinue,
-                modifier = Modifier.weight(1f).height(46.dp),
-                shape = RoundedCornerShape(14.dp),
-                contentPadding = PaddingValues(horizontal = 4.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Yellow, contentColor = Ink)
-            ) { Text("متابعة", fontWeight = FontWeight.ExtraBold) }
+    }
+
+    // ===== أزرار التحكم: دائرة التشغيل/الإيقاف المؤقت ومكتوب تحتها =====
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (!done) {
+            val running = !paused && (listening || speaking)
+            CircleAction(
+                symbol = if (running) "❚❚" else "▶",
+                label = if (running) "إيقاف مؤقت" else "تشغيل",
+                big = true,
+                onClick = if (running) onPause else onContinue
+            )
         }
         TasmeeButton("الآية السابقة", Modifier.weight(1f), onBack)
         TasmeeButton("من البداية", Modifier.weight(1f), onRestart)
+    }
+}
+
+// زر دائري ومكتوب تحته وش يسوي
+@Composable
+fun CircleAction(symbol: String, label: String, big: Boolean, onClick: () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            Modifier
+                .size(if (big) 60.dp else 46.dp)
+                .clip(CircleShape)
+                .background(if (big) Yellow else PanelSoft)
+                .clickable(onClick = onClick),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                symbol, color = if (big) Ink else PanelText,
+                fontSize = if (big) 22.sp else 18.sp, fontWeight = FontWeight.Bold
+            )
+        }
+        Spacer(Modifier.height(3.dp))
+        Text(label, color = PanelMuted, fontSize = 11.sp, maxLines = 1)
     }
 }
 

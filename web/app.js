@@ -9,7 +9,7 @@ const S = {
   taj: null, tajError: false,
   // التسميع
   tOn: false, tWords: [], tMatched: 0, tStart: 0, tErr: null, tWrong: "", tSpoken: "", tPaused: false,
-  tSpeaking: false, tRetries: 0
+  tSpeaking: false, tRetries: 0, tMistakes: []
 };
 try { const z = parseFloat(localStorage.getItem("zoom")); if (z) S.zoom = z; } catch (e) {}
 
@@ -232,7 +232,7 @@ function startTasmee() {
   for (const a of ayat) if (a.number >= S.from && a.number <= S.to)
     a.words.forEach((w, i) => { const key = a.keys[i] || quranKey(w); if (key) words.push({ ayah: a.number, word: i + 1, display: w, key }); });
   Object.assign(S, { tOn: true, tWords: words, tMatched: 0, tStart: 0, tErr: null, tWrong: "", tSpoken: "",
-    tPaused: false, tSpeaking: false, tRetries: 0 });
+    tPaused: false, tSpeaking: false, tRetries: 0, tMistakes: [] });
   if (!SR) S.tSpoken = "المتصفح ما يدعم التعرّف على الصوت. في الآيفون استخدم سفاري وفعّل الإملاء من الإعدادات";
   render(); scrollTop();
   listenTasmee();
@@ -276,7 +276,15 @@ function onTasmeeSpeech(text, final) {
   }
   if (S.tErr !== null && r.matched > S.tErr) { S.tErr = null; S.tWrong = ""; }
   S.tMatched = r.matched;
-  if (r.errorAt !== null) { S.tErr = r.errorAt; S.tWrong = r.wrong || ""; sayCorrectWord(r.errorAt); }
+  if (r.errorAt !== null) {
+    S.tErr = r.errorAt; S.tWrong = r.wrong || "";
+    // نسجل الغلط مرة وحدة لكل كلمة
+    if (S.tMistakes.at(-1)?.index !== r.errorAt) {
+      const w = S.tWords[r.errorAt];
+      S.tMistakes.push({ index: r.errorAt, ayah: w.ayah, correct: w.display, said: S.tWrong });
+    }
+    sayCorrectWord(r.errorAt);
+  }
   else if (r.matched >= S.tWords.length) { try { rec.abort(); } catch (e) {} }
   render(true);
 }
@@ -422,19 +430,22 @@ function renderPanel() {
     let msg;
     if (S.tErr !== null) msg = `<div class="err">${S.tSpeaking ? "غلط، اسمع الكلمة الصحيحة…" : "أعد الكلمة الصحيحة وكمّل"}</div>
       ${S.tWrong ? `<div>قلت: ${esc(S.tWrong)}</div>` : ""}<div class="right">الصحيح: ${esc(S.tWords[S.tErr].display)}</div>`;
-    else if (done) msg = `<div style="color:var(--hl);font-weight:700">أحسنت! سمّعت المقطع كامل بدون خطأ</div>`;
+    else if (done) msg = S.tMistakes.length
+      ? `<div style="color:var(--yellow);font-weight:700">خلّصت المقطع، وعدد أخطائك ${arabicDigits(S.tMistakes.length)}</div>`
+      : `<div style="color:var(--hl);font-weight:700">أحسنت! سمّعت المقطع كامل بدون خطأ</div>`;
     else msg = `<div class="status">${S.tPaused ? "موقوف مؤقتًا، اضغط متابعة وكمّل من مكانك" : S.listening ? "أسمعك… اقرأ من حفظك" : "جاري التجهيز…"}</div>`;
     const spoken = S.tSpoken && S.tErr === null && !done ? `<div class="status">${S.tSpoken.startsWith("المتصفح") || S.tSpoken.startsWith("اسمح") || S.tSpoken.startsWith("توقف") ? esc(S.tSpoken) : "سمعت: " + esc(S.tSpoken)}</div>` : "";
-    const showPause = !done && !S.tPaused && (S.listening || S.tSpeaking);
-    const showCont = !done && (S.tPaused || (!S.listening && !S.tSpeaking));
+    const running = !S.tPaused && (S.listening || S.tSpeaking);
+    const mistakes = `<div style="font-weight:800;color:${S.tMistakes.length ? "#FF8A80" : "var(--hl)"}">الأخطاء: ${arabicDigits(S.tMistakes.length)}</div>` +
+      S.tMistakes.map((m, i) => `<div class="status">${arabicDigits(i + 1)}. ${m.ayah === 0 ? "البسملة" : "آية " + arabicDigits(m.ayah)}:
+        ${m.said ? `قلت <span style="color:#FF8A80">«${esc(m.said)}»</span> ← ` : ""}الصحيح <span class="right" style="font-size:18px">${esc(m.correct)}</span></div>`).join("");
     P.innerHTML = `<div class="t-title"><button class="btn" data-a="tEnd" style="padding:0 12px">→ رجوع للقائمة</button>
         <b>تسميع من آية ${arabicDigits(S.from)} إلى ${arabicDigits(S.to)}</b></div>
-      <div class="progress"><div style="width:${pct}%"></div></div>${msg}${spoken}
-      <div class="btns three">
-        ${showPause ? `<button class="btn y" data-a="tPause">إيقاف مؤقت</button>` : ""}
-        ${showCont ? `<button class="btn y" data-a="tCont">متابعة</button>` : ""}
-        <button class="btn" data-a="tBack">الآية السابقة</button>
-        <button class="btn" data-a="tRestart">من البداية</button>
+      <div class="progress"><div style="width:${pct}%"></div></div>${msg}${spoken}${mistakes}
+      <div class="controls">
+        ${done ? "" : `<div class="cap"><button class="circle play" data-a="${running ? "tPause" : "tCont"}">${running ? "❚❚" : "▶"}</button><span>${running ? "إيقاف مؤقت" : "تشغيل"}</span></div>`}
+        <button class="btn" style="flex:1" data-a="tBack">الآية السابقة</button>
+        <button class="btn" style="flex:1" data-a="tRestart">من البداية</button>
       </div>`;
     return;
   }
@@ -459,8 +470,8 @@ function renderPanel() {
     <div class="controls">
       <button class="circle mic${S.listening ? " on" : ""}" data-a="mic" aria-label="أمر صوتي">🎤</button>
       <span class="status" style="flex:1">${status}</span>
-      <button class="circle stop" data-a="stop" aria-label="إيقاف">■</button>
-      <button class="circle play" data-a="play" aria-label="تشغيل">${S.playing ? "❚❚" : "▶"}</button>
+      <div class="cap"><button class="circle stop" data-a="stop" aria-label="إيقاف">■</button><span>إيقاف</span></div>
+      <div class="cap"><button class="circle play" data-a="play">${S.playing ? "❚❚" : "▶"}</button><span>${S.playing ? "إيقاف مؤقت" : "تشغيل"}</span></div>
     </div>`;
 }
 

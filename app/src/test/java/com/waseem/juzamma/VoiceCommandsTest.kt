@@ -116,6 +116,13 @@ class VoiceCommandsTest {
         assertEquals("زَكَّىٰهَا", segs.joinToString("") { it.text })
     }
 
+    @Test fun recitationRejectsDifferentWord() {
+        // "للكافرين" مو "للمطففين": لازم يحسبها غلط
+        val exp = words("ويل", "للمطففين")
+        val r = alignRecitation(exp, 0, "ويل للكافرين", true)
+        assertEquals(1, r.errorAt)
+    }
+
     @Test fun nonsenseNotUnderstood() {
         assertFalse(p("كيف حالك").understood)
     }

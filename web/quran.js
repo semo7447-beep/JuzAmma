@@ -69,7 +69,7 @@ function similar(a, b) {
   if (a === b) return true;
   if (!a || !b) return false;
   const d = distance(a, b), len = Math.max(a.length, b.length);
-  return len <= 3 ? d <= 1 : d <= Math.floor(len * 0.4);
+  return len <= 3 ? d <= 1 : d <= Math.max(1, Math.floor(len * 0.25));
 }
 const closeMatch = (a, b) => a === b || (a && b && distance(a, b) <= 1);
 
