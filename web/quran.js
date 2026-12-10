@@ -132,6 +132,33 @@ function parseVoiceCommand(raw, current) {
   if (best) c.surah = best;
   const count = (best || current).count;
 
+  // ===== عدة سور: أول سورة في الجملة = البداية، والثانية = النهاية =====
+  const tWords = t.split(/\s+/).filter(Boolean);
+  const surahAt = w => {
+    let b = null;
+    for (const s of JUZ_AMMA) {
+      const key = normalizeArabic(s.name).replace(/^ال/, "");
+      if ((w === key || (w.endsWith(key) && w.length <= key.length + 3)) && (!b || s.name.length > b.name.length)) b = s;
+    }
+    return b;
+  };
+  const found = [];
+  tWords.forEach((w, i) => { const s = surahAt(w); if (s && !found.some(f => f.s === s)) found.push({ i, s }); });
+  if ((has("الجزء", "جزء عم", "جزء عمه") || words.includes("جزء")) && has("كامل", "كله", "كلها")) {
+    const reverse = has("الناس الي", "من الناس", "عكس", "بالعكس", "من الاخر");
+    c.multiFrom = reverse ? JUZ_AMMA.at(-1) : JUZ_AMMA[0];
+    c.multiTo = reverse ? JUZ_AMMA[0] : JUZ_AMMA.at(-1);
+    c.multiFromAyah = 1; c.multiToAyah = c.multiTo.count;
+  } else if (found.length >= 2) {
+    const [a, b] = found;
+    const nums = (x, y) => tWords.slice(x, y).filter(w => /^\d+$/.test(w)).map(Number);
+    c.multiFrom = a.s; c.multiTo = b.s;
+    const fa = nums(a.i + 1, b.i)[0], ta = nums(b.i + 1)[0];
+    c.multiFromAyah = fa ? Math.min(Math.max(fa, 1), a.s.count) : 1;
+    c.multiToAyah = ta ? Math.min(Math.max(ta, 1), b.s.count) : b.s.count;
+  }
+  if (c.multiFrom) delete c.surah;
+
   if (has("بصفر", "بصفار", "باصفر")) c.reciter = 1;
   else if (has("حذيفي", "حذافي", "حذيفه", "حذيف")) c.reciter = 2;
   else if (has("صبحي", "اسلام")) c.reciter = 0;
@@ -151,7 +178,7 @@ function parseVoiceCommand(raw, current) {
     const nums = (t.match(/\d+/g) || []).map(Number);
     if (nums.length) { from = Math.min(...nums); to = Math.max(...nums); }
   }
-  if (from !== null || to !== null) {
+  if (!c.multiFrom && (from !== null || to !== null)) {
     const f = Math.min(Math.max(from ?? 1, 1), count);
     c.from = f; c.to = Math.min(Math.max(to ?? f, f), count);
   }
@@ -170,8 +197,22 @@ function parseVoiceCommand(raw, current) {
   return c;
 }
 
+// ترتيب السور: من الأكبر للأصغر لو البداية بعد النهاية
+function multiOrder(from, to) {
+  return from.number >= to.number
+    ? JUZ_AMMA.filter(s => s.number <= from.number && s.number >= to.number).sort((a, b) => b.number - a.number)
+    : JUZ_AMMA.filter(s => s.number >= from.number && s.number <= to.number);
+}
+// أول سورة تبدأ من آيتها، وآخر سورة تنتهي عند آيتها، والباقي كامل
+function multiRangeFor(s, from, fromAyah, to, toAyah) {
+  const f = s === from ? Math.min(Math.max(fromAyah || 1, 1), s.count) : 1;
+  const t = s === to ? Math.min(Math.max(toAyah || s.count, f), s.count) : s.count;
+  return [f, t];
+}
+
 function describeCommand(c) {
   const p = [];
+  if (c.multiFrom) p.push(`من ${c.multiFrom.name} ${arabicDigits(c.multiFromAyah)} إلى ${c.multiTo.name} ${arabicDigits(c.multiToAyah)}`);
   if (c.surah) p.push("سورة " + c.surah.name);
   if (c.from != null) p.push(c.from === c.to ? "آية " + arabicDigits(c.from) : `من ${arabicDigits(c.from)} إلى ${arabicDigits(c.to)}`);
   if (c.reciter != null) p.push(RECITERS[c.reciter].name);

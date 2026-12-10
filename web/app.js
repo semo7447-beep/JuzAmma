@@ -9,12 +9,19 @@ const S = {
   taj: null, tajError: false,
   // التسميع
   tOn: false, tWords: [], tMatched: 0, tStart: 0, tErr: null, tWrong: "", tSpoken: "", tPaused: false,
-  tSpeaking: false, tRetries: 0, tMistakes: []
+  tSpeaking: false, tRetries: 0, tMistakes: [],
+  // تسجيل صوتي أثناء التسميع
+  clips: {}, playAyah: 0, recNote: "", nowPlaying: "",
+  // عدة سور
+  multiOn: false, mFrom: JUZ_AMMA.find(s => s.number === 114), mFromAyah: 1,
+  mTo: JUZ_AMMA.find(s => s.number === 109), mToAyah: 2, announce: true, multiKey: ""
 };
 try { const z = parseFloat(localStorage.getItem("zoom")); if (z) S.zoom = z; } catch (e) {}
 
 const whole = () => !!RECITERS[S.reciter].surahServer;
-const rangeKey = () => `${S.reciter}|${S.surah.number}|${S.from}|${S.to}`;
+const rangeKey = () => S.multiOn
+  ? `m|${S.reciter}|${S.mFrom.number}|${S.mFromAyah}|${S.mTo.number}|${S.mToAyah}|${S.announce}`
+  : `${S.reciter}|${S.surah.number}|${S.from}|${S.to}`;
 
 // ===== الصوت =====
 const audio = new Audio();
@@ -22,6 +29,7 @@ audio.preload = "auto";
 let playlist = [], plIndex = 0;
 
 function stopPlaying() {
+  try { speechSynthesis.cancel(); } catch (e) {}
   audio.pause(); audio.removeAttribute("src"); audio.load();
   playlist = []; plIndex = 0; S.playing = false; S.current = -1; S.playingKey = "";
 }
@@ -29,11 +37,39 @@ function playIndex(i) {
   plIndex = i;
   const item = playlist[i];
   if (!item) return;
-  audio.src = item.url;
+  // عدة سور: الصفحة تتبع السورة اللي تنقرأ
+  if (item.surah && item.surah.number !== S.surah.number) {
+    S.surah = item.surah; S.from = item.from; S.to = item.to; S.taj = null; lastTarget = null;
+    if (S.tajweed) loadTaj();
+  } else if (item.surah) { S.from = item.from; S.to = item.to; }
   S.current = item.id;
-  audio.loop = whole() && S.loop;
+  if (item.say) { announceSurah(item.say); render(true); return; }
+  audio.src = item.url;
+  audio.loop = !S.multiOn && whole() && S.loop;
   audio.play().catch(() => { S.playError = true; render(); });
   render(true);
+}
+// نطق اسم السورة قبل قراءتها
+let sayTimer = null;
+function announceSurah(text) {
+  const next = () => { clearTimeout(sayTimer); sayTimer = null; if (playlist[plIndex]?.say === text) nextItem(); };
+  try {
+    if (!window.speechSynthesis) throw 0;
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = "ar-SA"; u.rate = 0.9;
+    const v = speechSynthesis.getVoices().find(v => v.lang && v.lang.startsWith("ar"));
+    if (v) u.voice = v;
+    u.onend = next; u.onerror = next;
+    S.playing = true;
+    speechSynthesis.speak(u);
+    sayTimer = setTimeout(next, 6000); // احتياط لو ما رجع الصوت
+  } catch (e) { next(); }
+}
+function nextItem() {
+  if (plIndex + 1 < playlist.length) playIndex(plIndex + 1);
+  else if (S.loop && (S.multiOn || !whole())) playIndex(0);
+  else { S.playing = false; S.current = -1; render(); }
 }
 function startPlaying() {
   S.playError = false;
@@ -47,11 +83,26 @@ function startPlaying() {
   S.playingKey = rangeKey();
   playIndex(0);
 }
-audio.addEventListener("ended", () => {
-  if (plIndex + 1 < playlist.length) playIndex(plIndex + 1);
-  else if (S.loop && !whole()) playIndex(0);
-  else { S.playing = false; S.current = -1; render(); }
-});
+function startMulti() {
+  S.playError = false;
+  endTasmee(true);
+  stopPlaying();
+  const r = RECITERS[S.reciter];
+  playlist = [];
+  for (const s of multiOrder(S.mFrom, S.mTo)) {
+    const [f, t] = multiRangeFor(s, S.mFrom, S.mFromAyah, S.mTo, S.mToAyah);
+    const base = { surah: s, from: f, to: t };
+    if (S.announce) playlist.push({ ...base, say: "سورة " + s.name, id: -1 });
+    if (r.surahServer) playlist.push({ ...base, url: surahUrl(r.surahServer, s.number), id: -1 });
+    else {
+      if (f === 1) playlist.push({ ...base, url: ayahUrl(r, 1, 1), id: 0 });
+      for (let a = f; a <= t; a++) playlist.push({ ...base, url: ayahUrl(r, s.number, a), id: a });
+    }
+  }
+  S.playingKey = rangeKey();
+  playIndex(0);
+}
+audio.addEventListener("ended", nextItem);
 audio.addEventListener("playing", () => { S.playing = true; render(); });
 audio.addEventListener("pause", () => { S.playing = false; render(); });
 audio.addEventListener("error", () => { if (audio.getAttribute("src")) { S.playError = true; render(); } });
@@ -67,12 +118,13 @@ audio.addEventListener("timeupdate", () => {
   if (idx !== S.current) { S.current = idx; render(true); }
 });
 function onPlayPause() {
-  if (S.playing) audio.pause();
+  if (S.playing) { audio.pause(); try { speechSynthesis.cancel(); } catch (e) {} S.playing = false; render(); }
   else if (S.playingKey === rangeKey() && audio.getAttribute("src")) audio.play().catch(() => {});
+  else if (S.multiOn) startMulti();
   else startPlaying();
 }
 function addNextAyah() {
-  if (whole() || S.to >= S.surah.count) return;
+  if (S.multiOn || whole() || S.to >= S.surah.count) return;
   S.to++;
   if (S.playingKey) {
     playlist.push({ url: ayahUrl(RECITERS[S.reciter], S.surah.number, S.to), id: S.to });
@@ -84,7 +136,7 @@ function addNextAyah() {
 // ===== تغيير السورة والقارئ =====
 function changeSurah(s) {
   if (s.number === S.surah.number) return;
-  stopPlaying(); endTasmee(true);
+  stopPlaying(); endTasmee(true); S.multiOn = false;
   S.surah = s; S.from = 1; S.to = s.count; S.taj = null;
   if (S.tajweed) loadTaj();
   render(); scrollTop();
@@ -129,6 +181,9 @@ function newRec(mode) {
     if (e.error === "not-allowed" || e.error === "service-not-allowed") {
       S.lastHeard = "اسمح للتطبيق باستخدام الميكروفون من إعدادات سفاري";
       S.tSpoken = S.lastHeard; S.tRetries = 99;
+    } else if (mode === "tasmee" && e.error === "audio-capture" && Rec.stream && S.tMatched === 0) {
+      // الجوال ما يسمح بالتسجيل والتعرّف مع بعض: نكمّل بدون تسجيل
+      recRelease(); S.recNote = "جوالك ما يسمح بالتسجيل مع التسميع، فكمّلنا بدون تسجيل";
     } else if (mode === "cmd") S.lastHeard = "ما سمعتك، اضغط الميكروفون وحاول مرة ثانية";
     render();
   };
@@ -164,6 +219,14 @@ function onCommandResults(options) {
   render();
 }
 function applyCommand(c) {
+  if (c.multiFrom) {
+    if (c.reciter != null) S.reciter = c.reciter;
+    if (c.loop != null) S.loop = c.loop;
+    Object.assign(S, { multiOn: true, mFrom: c.multiFrom, mFromAyah: c.multiFromAyah, mTo: c.multiTo, mToAyah: c.multiToAyah });
+    startMulti();
+    return;
+  }
+  if (c.surah || c.from != null || c.tasmee) S.multiOn = false;
   const newSurah = c.surah || S.surah;
   const surahChanged = newSurah.number !== S.surah.number;
   let newRec = S.reciter;
@@ -210,17 +273,99 @@ function resumeAfterWord() {
 function sayCorrectWord(i) {
   const w = S.tWords[i]; if (!w) return;
   try { rec && rec.abort(); } catch (e) {}
+  recPause();
   S.tSpeaking = true;
   wordUrls = w.ayah === 0
     ? [...wordAudioUrls(1, 1, w.word), ayahUrl(RECITERS[3], 1, 1)]
     : [...wordAudioUrls(S.surah.number, w.ayah, w.word), ayahUrl(RECITERS[3], S.surah.number, w.ayah)];
   playNextWordUrl();
 }
+// ===== تسجيل صوتك أثناء التسميع: مقطع لكل آية =====
+const Rec = { stream: null, mr: null, ayah: null, chunks: [], ok: false, starting: null };
+function recSupported() { return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder); }
+async function recInit() {
+  if (Rec.stream || !recSupported()) return !!Rec.stream;
+  if (!Rec.starting) Rec.starting = navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } })
+    .then(st => { Rec.stream = st; Rec.ok = true; return true; })
+    .catch(() => { Rec.ok = false; return false; })
+    .finally(() => { Rec.starting = null; });
+  return Rec.starting;
+}
+// يقفل مقطع الآية الحالية ويحفظه
+function recFinish() {
+  const mr = Rec.mr; if (!mr) return;
+  Rec.mr = null;
+  const ayah = Rec.ayah, chunks = Rec.chunks;
+  mr.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+  mr.onstop = () => {
+    if (!chunks.length) return;
+    const blob = new Blob(chunks, { type: chunks[0].type || mr.mimeType || "audio/mp4" });
+    if (S.clips[ayah]) URL.revokeObjectURL(S.clips[ayah]);
+    S.clips[ayah] = URL.createObjectURL(blob);
+    if (!S.nowPlaying) S.playAyah = ayah; // آخر آية خلصت هي اللي تنسمع
+    render(true);
+  };
+  try { mr.state !== "inactive" ? mr.stop() : mr.onstop(); } catch (e) {}
+}
+// يبدأ مقطع جديد لآية
+function recStart(ayah) {
+  if (!Rec.stream || !S.tOn) return;
+  if (Rec.mr && Rec.ayah === ayah) { if (Rec.mr.state === "paused") try { Rec.mr.resume(); } catch (e) {} return; }
+  recFinish();
+  try {
+    const mr = new MediaRecorder(Rec.stream);
+    Rec.mr = mr; Rec.ayah = ayah; Rec.chunks = [];
+    const chunks = Rec.chunks;
+    mr.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+    mr.start();
+  } catch (e) { Rec.mr = null; }
+}
+function recPause() { try { Rec.mr && Rec.mr.state === "recording" && Rec.mr.pause(); } catch (e) {} }
+function recRelease() {
+  recFinish();
+  if (Rec.stream) { Rec.stream.getTracks().forEach(t => t.stop()); Rec.stream = null; }
+}
+// الآية اللي المفروض يقرأها الحين
+function currentTasmeeAyah() {
+  const i = Math.min(S.tErr ?? S.tMatched, S.tWords.length - 1);
+  return S.tWords[i]?.ayah ?? 0;
+}
+function recFollow() {
+  if (!S.tOn || S.tPaused || S.tSpeaking) return;
+  if (S.tMatched >= S.tWords.length && S.tErr === null) { recFinish(); return; }
+  recStart(currentTasmeeAyah());
+}
+
+// ===== صوتي / الشيخ =====
+const clipAudio = new Audio();
+clipAudio.addEventListener("ended", () => { S.nowPlaying = ""; render(true); });
+clipAudio.addEventListener("error", () => { if (S.nowPlaying) { S.nowPlaying = ""; S.recNote = "تعذر تشغيل المقطع"; render(true); } });
+function stopClip() { clipAudio.pause(); S.nowPlaying = ""; }
+function playClip(kind) {
+  if (S.nowPlaying === kind) { stopClip(); render(true); return; }
+  if (S.tOn && !S.tPaused && S.tMatched < S.tWords.length) pauseTasmee();
+  const a = S.playAyah;
+  const url = kind === "me" ? S.clips[a]
+    : a === 0 ? ayahUrl(RECITERS[3], 1, 1) : ayahUrl(RECITERS[3], S.surah.number, a);
+  if (!url) return;
+  clipAudio.src = url;
+  S.nowPlaying = kind;
+  clipAudio.play().catch(() => { S.nowPlaying = ""; render(true); });
+  render(true);
+}
+function stepPlayAyah(d) {
+  const list = [...S.tAyahsAll];
+  let i = list.indexOf(S.playAyah) + d;
+  if (i < 0 || i >= list.length) return;
+  stopClip(); S.playAyah = list[i]; render(true);
+}
+
 function listenTasmee() {
   if (!S.tOn || S.tPaused || S.tSpeaking) return;
   const r = newRec("tasmee");
   if (!r) return;
   try { r.start(); } catch (e) {}
+  recFollow();
 }
 function startTasmee() {
   const ayat = AYAT[S.surah.number];
@@ -231,24 +376,34 @@ function startTasmee() {
     words.push({ ayah: 0, word: i + 1, display: w, key: quranKey(["بسم", "الله", "الرحمن", "الرحيم"][i]) }));
   for (const a of ayat) if (a.number >= S.from && a.number <= S.to)
     a.words.forEach((w, i) => { const key = a.keys[i] || quranKey(w); if (key) words.push({ ayah: a.number, word: i + 1, display: w, key }); });
+  recFinish();
+  Object.values(S.clips).forEach(u => URL.revokeObjectURL(u));
+  stopClip();
   Object.assign(S, { tOn: true, tWords: words, tMatched: 0, tStart: 0, tErr: null, tWrong: "", tSpoken: "",
-    tPaused: false, tSpeaking: false, tRetries: 0, tMistakes: [] });
+    tPaused: false, tSpeaking: false, tRetries: 0, tMistakes: [], clips: {}, playAyah: words[0]?.ayah ?? 0, recNote: "" });
   if (!SR) S.tSpoken = "المتصفح ما يدعم التعرّف على الصوت. في الآيفون استخدم سفاري وفعّل الإملاء من الإعدادات";
   render(); scrollTop();
-  listenTasmee();
+  if (!recSupported()) S.recNote = "المتصفح ما يدعم تسجيل صوتك، التسميع شغّال بدون تسجيل";
+  Promise.race([recInit(), new Promise(r => setTimeout(() => r(false), 4000))]).then(ok => {
+    if (!ok && recSupported() && !S.recNote) S.recNote = "ما قدرنا نسجل صوتك، التسميع شغّال بدون تسجيل";
+    listenTasmee();
+  });
 }
 function endTasmee(silent) {
+  if (S.tOn) recRelease();
+  stopClip();
   S.tOn = false; S.tSpeaking = false; S.tPaused = false;
   try { rec && rec.abort(); } catch (e) {}
   wordAudio.pause();
   if (!silent) render();
 }
 function pauseTasmee() {
-  S.tPaused = true; S.tSpeaking = false; wordAudio.pause();
+  S.tPaused = true; S.tSpeaking = false; wordAudio.pause(); recPause();
   try { rec && rec.abort(); } catch (e) {}
   render();
 }
 function continueTasmee() {
+  stopClip();
   S.tPaused = false; S.tStart = S.tErr ?? S.tMatched; S.tMatched = S.tStart; S.tSpoken = ""; S.tRetries = 0;
   listenTasmee(); render();
 }
@@ -262,6 +417,7 @@ function backTasmee() {
   let target = start;
   if (pos <= start) { const p = S.tWords.findIndex(w => w.ayah === ayah - 1); target = p >= 0 ? p : 0; }
   Object.assign(S, { tMatched: target, tStart: target, tErr: null, tWrong: "", tSpoken: "", tRetries: 0, tPaused: false });
+  stopClip(); recFinish();
   listenTasmee(); render();
 }
 function onTasmeeSpeech(text, final) {
@@ -286,6 +442,7 @@ function onTasmeeSpeech(text, final) {
     sayCorrectWord(r.errorAt);
   }
   else if (r.matched >= S.tWords.length) { try { rec.abort(); } catch (e) {} }
+  recFollow();
   render(true);
 }
 
@@ -422,6 +579,23 @@ function renderTajweed() {
 }
 const BASMALA_TANZIL = "بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ";
 
+// صف «صوتي» و«الشيخ» لسماع آية من التسميع
+function voiceRow() {
+  const a = S.playAyah, has = !!S.clips[a];
+  const list = [...S.tAyahsAll], i = list.indexOf(a);
+  const name = a === 0 ? "البسملة" : "آية " + arabicDigits(a);
+  const rec = Rec.mr && Rec.ayah != null && !S.tPaused && !S.tSpeaking;
+  return `<div class="voice-row">
+      <button class="sq soft" data-a="vPrev" ${i <= 0 ? "disabled" : ""} aria-label="الآية السابقة">‹</button>
+      <span class="v-ayah">${name}</span>
+      <button class="sq soft" data-a="vNext" ${i < 0 || i >= list.length - 1 ? "disabled" : ""} aria-label="الآية التالية">›</button>
+      <button class="btn v-btn ${S.nowPlaying === "me" ? "y" : ""}" data-a="vMe" ${has ? "" : "disabled"}>${S.nowPlaying === "me" ? "■ إيقاف" : "🎙 صوتي"}</button>
+      <button class="btn v-btn ${S.nowPlaying === "sheikh" ? "y" : ""}" data-a="vSheikh">${S.nowPlaying === "sheikh" ? "■ إيقاف" : "📖 الشيخ"}</button>
+    </div>
+    <div class="status small">${S.recNote ? esc(S.recNote) : rec ? `<span class="rec-dot"></span> يسجّل صوتك (${Rec.ayah === 0 ? "البسملة" : "آية " + arabicDigits(Rec.ayah)})`
+      : has ? "اختر الآية واسمع صوتك ثم صوت الشيخ" : "بعد ما تقرأ الآية تقدر تسمع صوتك وتقارنه بالشيخ"}</div>`;
+}
+
 function renderPanel() {
   const P = $("panel");
   if (S.tOn) {
@@ -441,30 +615,38 @@ function renderPanel() {
         ${m.said ? `قلت <span style="color:#FF8A80">«${esc(m.said)}»</span> ← ` : ""}الصحيح <span class="right" style="font-size:18px">${esc(m.correct)}</span></div>`).join("");
     P.innerHTML = `<div class="t-title"><button class="btn" data-a="tEnd" style="padding:0 12px">→ رجوع للقائمة</button>
         <b>تسميع من آية ${arabicDigits(S.from)} إلى ${arabicDigits(S.to)}</b></div>
-      <div class="progress"><div style="width:${pct}%"></div></div>${msg}${spoken}${mistakes}
+      <div class="progress"><div style="width:${pct}%"></div></div>${msg}${spoken}
       <div class="controls">
         ${done ? "" : `<div class="cap"><button class="circle play" data-a="${running ? "tPause" : "tCont"}">${running ? "❚❚" : "▶"}</button><span>${running ? "إيقاف مؤقت" : "تشغيل"}</span></div>`}
         <button class="btn" style="flex:1" data-a="tBack">الآية السابقة</button>
         <button class="btn" style="flex:1" data-a="tRestart">من البداية</button>
-      </div>`;
+      </div>
+      ${voiceRow()}${mistakes}`;
     return;
   }
   const w = whole();
   const status = S.playError ? "تعذر التشغيل، تأكد من الإنترنت"
+    : S.multiOn ? `${multiOrder(S.mFrom, S.mTo).length > 1 ? "من " + S.mFrom.name + " إلى " + S.mTo.name : "سورة " + S.mFrom.name}${S.loop ? " · يكرر حتى توقفه" : ""}`
     : w ? (S.loop ? "يكرر السورة كاملة حتى توقفه" : "يقرأ السورة كاملة مرة واحدة")
     : (S.loop ? `يكرر ${arabicDigits(S.from)}–${arabicDigits(S.to)} حتى توقفه` : `يقرأ ${arabicDigits(S.from)}–${arabicDigits(S.to)} مرة واحدة`);
   P.innerHTML = `
     <button class="toggle" data-a="panel">${S.panelOpen ? "▾ تصغير الأزرار" : "▴ إظهار كل الأزرار"}</button>
     ${S.panelOpen ? `
     <div class="reciters">${RECITERS.map((r, i) => `<button data-a="rec" data-i="${i}" class="${i === S.reciter ? "on" : ""}">${r.name}</button>`).join("")}</div>
+    <div class="btns">
+      <button class="btn ${S.multiOn ? "" : "y"}" data-a="single">سورة وحدة</button>
+      <button class="btn ${S.multiOn ? "y" : ""}" data-a="multi">عدة سور</button>
+    </div>
+    ${S.multiOn ? multiFields() : `
     <div class="fields">
       <label>من آية<input id="fromIn" inputmode="numeric" value="${S.from}" ${w ? "disabled" : ""}></label>
       <label>إلى آية<input id="toIn" inputmode="numeric" value="${S.to}" ${w ? "disabled" : ""}></label>
     </div>
-    ${w ? `<div class="status">هذا القارئ يقرأ السورة كاملة، والتحديد تقريبي</div>` : ""}
+    ${w ? `<div class="status">هذا القارئ يقرأ السورة كاملة، والتحديد تقريبي</div>` : ""}`}
     <div class="btns">
       <button class="btn ${S.loop ? "y" : "outline"}" data-a="loop">${S.loop ? "التكرار شغّال" : "تكرار"}</button>
-      <button class="btn" data-a="add" ${w ? "disabled" : ""}>+ زِد آية</button>
+      ${S.multiOn ? `<button class="btn ${S.announce ? "y" : "outline"}" data-a="announce">${S.announce ? "ينطق اسم السورة" : "بدون اسم السورة"}</button>`
+        : `<button class="btn" data-a="add" ${w ? "disabled" : ""}>+ زِد آية</button>`}
     </div>` : ""}
     ${S.lastHeard ? `<div class="status">${esc(S.lastHeard)}</div>` : ""}
     <div class="controls">
@@ -473,6 +655,22 @@ function renderPanel() {
       <div class="cap"><button class="circle stop" data-a="stop" aria-label="إيقاف">■</button><span>إيقاف</span></div>
       <div class="cap"><button class="circle play" data-a="play">${S.playing ? "❚❚" : "▶"}</button><span>${S.playing ? "إيقاف مؤقت" : "تشغيل"}</span></div>
     </div>`;
+}
+
+function multiFields() {
+  const opts = sel => JUZ_AMMA.map(s => `<option value="${s.number}" ${s === sel ? "selected" : ""}>${arabicDigits(s.number)}. ${s.name}</option>`).join("");
+  const n = multiOrder(S.mFrom, S.mTo).length;
+  return `<div class="fields multi">
+      <label>من سورة<select id="mFromIn">${opts(S.mFrom)}</select></label>
+      <label>آية<input id="mFromAyahIn" inputmode="numeric" value="${S.mFromAyah}"></label>
+      <label>إلى سورة<select id="mToIn">${opts(S.mTo)}</select></label>
+      <label>آية<input id="mToAyahIn" inputmode="numeric" value="${S.mToAyah}"></label>
+    </div>
+    <div class="btns">
+      <button class="btn" data-a="juz">الجزء كامل</button>
+      <button class="btn" data-a="flip">عكس الترتيب</button>
+    </div>
+    <div class="status">${arabicDigits(n)} ${n > 10 ? "سورة" : n > 2 ? "سور" : "سورة"} · ${S.mFrom.number > S.mTo.number ? "من الأخير للأول" : "بالترتيب"}</div>`;
 }
 
 let lastTarget = null;
@@ -490,6 +688,7 @@ function render(keepPanel) {
   S.tRevealed = new Set(S.tWords.slice(0, shown).filter((_, i) => i !== S.tErr).map(w => w.ayah + ":" + w.word));
   S.tErrKey = S.tErr !== null ? S.tWords[S.tErr].ayah + ":" + S.tWords[S.tErr].word : null;
   S.tAyahs = new Set(S.tWords.map(w => w.ayah).filter(a => a > 0));
+  S.tAyahsAll = new Set(S.tWords.map(w => w.ayah));
   S.tDone = new Set([...S.tAyahs].filter(a => S.tWords.every((w, i) => w.ayah !== a || i < S.tMatched)));
 
   const useTaj = S.tajweed && !S.tOn;
@@ -501,7 +700,7 @@ function render(keepPanel) {
   // نحافظ على الكتابة في خانات الأرقام لو كان المستخدم يكتب
   const focused = document.activeElement && document.activeElement.id;
   page.innerHTML = useTaj ? renderTajweed() : renderMushaf();
-  if (!(keepPanel && (focused === "fromIn" || focused === "toIn"))) renderPanel();
+  if (!(keepPanel && ["fromIn", "toIn", "mFromAyahIn", "mToAyahIn", "mFromIn", "mToIn"].includes(focused))) renderPanel();
 
   // النزول للآية اللي تنقرأ
   const target = S.tOn ? (S.tWords[Math.min(S.tErr ?? S.tMatched, S.tWords.length - 1)]?.ayah ?? 0)
@@ -532,6 +731,15 @@ $("panel").addEventListener("click", e => {
     case "tCont": continueTasmee(); return;
     case "tBack": backTasmee(); return;
     case "tRestart": startTasmee(); return;
+    case "vPrev": stepPlayAyah(-1); return;
+    case "vNext": stepPlayAyah(1); return;
+    case "vMe": playClip("me"); return;
+    case "vSheikh": playClip("sheikh"); return;
+    case "single": if (S.multiOn) { S.multiOn = false; stopPlaying(); S.from = 1; S.to = S.surah.count; } break;
+    case "multi": if (!S.multiOn) { S.multiOn = true; stopPlaying(); } break;
+    case "announce": S.announce = !S.announce; break;
+    case "juz": S.mFrom = JUZ_AMMA[0]; S.mFromAyah = 1; S.mTo = JUZ_AMMA.at(-1); S.mToAyah = S.mTo.count; break;
+    case "flip": { const f = S.mFrom; S.mFrom = S.mTo; S.mTo = f; S.mFromAyah = 1; S.mToAyah = S.mTo.count; break; }
   }
   render();
 });
@@ -544,7 +752,15 @@ $("panel").addEventListener("input", e => {
   lastTarget = null;
   render(true);
 });
-$("panel").addEventListener("change", () => render());
+$("panel").addEventListener("change", e => {
+  const id = e.target.id;
+  const num = v => parseInt(String(v).replace(/[٠-٩]/g, d => d.charCodeAt(0) - 0x660), 10);
+  if (id === "mFromIn") { S.mFrom = JUZ_AMMA.find(s => s.number === +e.target.value); S.mFromAyah = 1; }
+  else if (id === "mToIn") { S.mTo = JUZ_AMMA.find(s => s.number === +e.target.value); S.mToAyah = S.mTo.count; }
+  else if (id === "mFromAyahIn") S.mFromAyah = Math.min(Math.max(num(e.target.value) || 1, 1), S.mFrom.count);
+  else if (id === "mToAyahIn") S.mToAyah = Math.min(Math.max(num(e.target.value) || S.mTo.count, 1), S.mTo.count);
+  render();
+});
 $("zoomIn").onclick = () => setZoom(S.zoom + 0.15);
 $("zoomOut").onclick = () => setZoom(S.zoom - 0.15);
 $("tajweedBtn").onclick = () => setTajweed(!S.tajweed);

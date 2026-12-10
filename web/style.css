@@ -121,3 +121,19 @@ button { font: inherit; color: inherit; border: 0; cursor: pointer; }
 /* زر دائري ومكتوب تحته */
 .cap { display: flex; flex-direction: column; align-items: center; gap: 3px; }
 .cap span { font-size: 11px; color: var(--panel-muted); white-space: nowrap; }
+
+/* عدة سور */
+.fields.multi { grid-template-columns: 2fr 1fr 2fr 1fr; }
+.fields select { width: 100%; min-width: 0; height: 48px; border-radius: 12px; border: 1px solid #5A4E2C; background: transparent;
+  color: inherit; font: inherit; font-size: 15px; padding: 0 6px; }
+.fields select option { color: #222; }
+@media (max-width: 420px) { .fields.multi { grid-template-columns: 2fr 1fr; } }
+
+/* صوتي / الشيخ */
+.voice-row { display: flex; align-items: center; gap: 6px; }
+.voice-row .v-ayah { min-width: 64px; text-align: center; font-weight: 800; }
+.voice-row .v-btn { flex: 1; min-width: 0; padding: 0 6px; }
+.voice-row .sq:disabled, .voice-row .v-btn:disabled { opacity: .35; }
+.rec-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #FF5252; vertical-align: middle;
+  animation: recblink 1s infinite; }
+@keyframes recblink { 50% { opacity: .2; } }
