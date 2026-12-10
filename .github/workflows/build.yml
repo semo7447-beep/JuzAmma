@@ -24,10 +24,16 @@ jobs:
           gradle-version: '8.9'
 
       - name: Test voice commands
-        run: gradle testDebugUnitTest --stacktrace
+        shell: bash
+        run: |
+          set -o pipefail
+          gradle testDebugUnitTest --stacktrace 2>&1 | tee test-log.txt
 
       - name: Build
-        run: gradle assembleDebug --stacktrace
+        shell: bash
+        run: |
+          set -o pipefail
+          gradle assembleDebug --stacktrace 2>&1 | tee build-log.txt
 
       - name: Rename
         run: cp app/build/outputs/apk/debug/app-debug.apk JuzAmma.apk
@@ -39,3 +45,21 @@ jobs:
           name: JuzAmma ${{ github.run_number }}
           files: JuzAmma.apk
           make_latest: true
+
+      # إذا فشل البناء، ننشر سجل الأخطاء عشان نعرف السبب
+      - name: Save error log
+        if: failure()
+        run: |
+          touch test-log.txt build-log.txt
+          grep -E "^e: |error:|FAILED|AssertionError|expected:" test-log.txt build-log.txt > errors.txt || true
+          tail -60 test-log.txt build-log.txt >> errors.txt || true
+
+      - name: Publish error log
+        if: failure()
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: errors-${{ github.run_number }}
+          name: Errors ${{ github.run_number }}
+          prerelease: true
+          make_latest: false
+          files: errors.txt
