@@ -163,7 +163,7 @@ function newRec(mode) {
   r.lang = "ar-SA";
   r.continuous = mode === "tasmee";
   r.interimResults = mode === "tasmee";
-  r.maxAlternatives = mode === "tasmee" ? 1 : 5;
+  r.maxAlternatives = mode === "tasmee" ? 3 : 5;
   recMode = mode;
   r.onstart = () => { S.listening = true; render(); };
   r.onend = () => {
@@ -194,8 +194,16 @@ function newRec(mode) {
       onCommandResults(options);
     } else {
       // كل اللي انقال في هذي الجلسة
+      // لكل جزء نهائي ناخذ الاحتمال اللي يطابق القرآن أكثر
       let text = "", final = true;
-      for (const res of e.results) { text += " " + res[0].transcript; final = res.isFinal; }
+      for (const res of e.results) {
+        let best = res[0].transcript;
+        if (res.isFinal && res.length > 1) {
+          const score = t => { const r = alignRecitation(S.tWords, S.tStart, (text + " " + t).trim(), true); return r.matched * 2 + (r.errorAt === null ? 1 : 0); };
+          for (const alt of res) if (score(alt.transcript) > score(best)) best = alt.transcript;
+        }
+        text += " " + best; final = res.isFinal;
+      }
       onTasmeeSpeech(text.trim(), final);
     }
   };
@@ -280,8 +288,9 @@ function sayCorrectWord(i) {
     : [...wordAudioUrls(S.surah.number, w.ayah, w.word), ayahUrl(RECITERS[3], S.surah.number, w.ayah)];
   playNextWordUrl();
 }
-// ===== تسجيل صوتك أثناء التسميع: مقطع لكل آية =====
-const Rec = { stream: null, mr: null, ayah: null, chunks: [], ok: false, starting: null };
+// ===== تسجيل صوتك أثناء التسميع =====
+// نسجل تسجيل واحد متصل، ونحفظ متى خلصت كل آية، وبعدين نقسمه على الآيات عند الوقفات
+const Rec = { stream: null, mr: null, ok: false, starting: null, take: null, takes: {}, nextId: 1, finishing: Promise.resolve() };
 function recSupported() { return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder); }
 async function recInit() {
   if (Rec.stream || !recSupported()) return !!Rec.stream;
@@ -291,67 +300,113 @@ async function recInit() {
     .finally(() => { Rec.starting = null; });
   return Rec.starting;
 }
-// يقفل مقطع الآية الحالية ويحفظه
-function recFinish() {
-  const mr = Rec.mr; if (!mr) return;
-  Rec.mr = null;
-  const ayah = Rec.ayah, chunks = Rec.chunks;
-  mr.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
-  mr.onstop = () => {
-    if (!chunks.length) return;
-    const blob = new Blob(chunks, { type: chunks[0].type || mr.mimeType || "audio/mp4" });
-    if (S.clips[ayah]) URL.revokeObjectURL(S.clips[ayah]);
-    S.clips[ayah] = URL.createObjectURL(blob);
-    if (!S.nowPlaying) S.playAyah = ayah; // آخر آية خلصت هي اللي تنسمع
-    render(true);
-  };
-  try { mr.state !== "inactive" ? mr.stop() : mr.onstop(); } catch (e) {}
-}
-// يبدأ مقطع جديد لآية
-function recStart(ayah) {
-  if (!Rec.stream || !S.tOn) return;
-  if (Rec.mr && Rec.ayah === ayah) { if (Rec.mr.state === "paused") try { Rec.mr.resume(); } catch (e) {} return; }
-  recFinish();
+// وقت التسجيل الحالي (بدون الأوقات اللي كان فيها موقوف)
+function takeMs(t) { return performance.now() - t.t0 - t.pausedMs - (t.pausedAt ? performance.now() - t.pausedAt : 0); }
+function recBegin() {
+  if (!Rec.stream || !S.tOn || Rec.mr) return;
   try {
     const mr = new MediaRecorder(Rec.stream);
-    Rec.mr = mr; Rec.ayah = ayah; Rec.chunks = [];
-    const chunks = Rec.chunks;
-    mr.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
-    mr.start();
-  } catch (e) { Rec.mr = null; }
+    const t = { id: Rec.nextId++, t0: performance.now(), pausedMs: 0, pausedAt: 0, done: [], chunks: [], blob: null, buffer: null, split: false };
+    mr.ondataavailable = e => { if (e.data && e.data.size) t.chunks.push(e.data); };
+    mr.start(1000);
+    Rec.mr = mr; Rec.take = t; Rec.takes[t.id] = t;
+  } catch (e) { Rec.mr = null; Rec.take = null; }
 }
-function recPause() { try { Rec.mr && Rec.mr.state === "recording" && Rec.mr.pause(); } catch (e) {} }
+// يقفل التسجيل الحالي عشان ينسمع
+function recFinish() {
+  const mr = Rec.mr, t = Rec.take; if (!mr) return Rec.finishing;
+  Rec.mr = null; Rec.take = null;
+  Rec.finishing = new Promise(res => {
+    mr.onstop = () => {
+      if (t.chunks.length) t.blob = new Blob(t.chunks, { type: t.chunks[0].type || mr.mimeType || "audio/mp4" });
+      res();
+    };
+    try { mr.state !== "inactive" ? mr.stop() : mr.onstop(); } catch (e) { res(); }
+  });
+  return Rec.finishing;
+}
+function recPause() {
+  const t = Rec.take;
+  try { if (Rec.mr && Rec.mr.state === "recording") { Rec.mr.pause(); t.pausedAt = performance.now(); } } catch (e) {}
+}
+function recResume() {
+  const t = Rec.take;
+  try { if (Rec.mr && Rec.mr.state === "paused") { Rec.mr.resume(); t.pausedMs += performance.now() - t.pausedAt; t.pausedAt = 0; } } catch (e) {}
+}
 function recRelease() {
   recFinish();
   if (Rec.stream) { Rec.stream.getTracks().forEach(t => t.stop()); Rec.stream = null; }
 }
-// الآية اللي المفروض يقرأها الحين
-function currentTasmeeAyah() {
-  const i = Math.min(S.tErr ?? S.tMatched, S.tWords.length - 1);
-  return S.tWords[i]?.ayah ?? 0;
+// آيات خلصت: نحفظ الوقت
+function recMark(before, after) {
+  const t = Rec.take;
+  for (let i = before; i < after; i++) {
+    const w = S.tWords[i];
+    if (i === S.tWords.length - 1 || S.tWords[i + 1].ayah !== w.ayah) {
+      if (t) { t.done.push([w.ayah, takeMs(t)]); S.clips[w.ayah] = { take: t.id }; t.split = false; }
+      if (!S.nowPlaying && S.clips[w.ayah]) S.playAyah = w.ayah;
+    }
+  }
 }
 function recFollow() {
   if (!S.tOn || S.tPaused || S.tSpeaking) return;
   if (S.tMatched >= S.tWords.length && S.tErr === null) { recFinish(); return; }
-  recStart(currentTasmeeAyah());
+  if (Rec.mr) recResume(); else recBegin();
 }
 
 // ===== صوتي / الشيخ =====
 const clipAudio = new Audio();
 clipAudio.addEventListener("ended", () => { S.nowPlaying = ""; render(true); });
-clipAudio.addEventListener("error", () => { if (S.nowPlaying) { S.nowPlaying = ""; S.recNote = "تعذر تشغيل المقطع"; render(true); } });
-function stopClip() { clipAudio.pause(); S.nowPlaying = ""; }
-function playClip(kind) {
+clipAudio.addEventListener("error", () => { if (S.nowPlaying === "sheikh") { S.nowPlaying = ""; S.recNote = "تعذر تشغيل المقطع"; render(true); } });
+let actx = null, clipSrc = null;
+function stopClip() {
+  clipAudio.pause();
+  try { clipSrc && clipSrc.stop(); } catch (e) {}
+  clipSrc = null; S.nowPlaying = "";
+}
+// نفك التسجيل ونقسمه على الآيات
+async function prepareTake(t) {
+  if (!t.blob) return false;
+  if (!t.buffer) t.buffer = await actx.decodeAudioData(await t.blob.arrayBuffer());
+  if (!t.split) {
+    const d = t.buffer.getChannelData(0), fr = Math.round(t.buffer.sampleRate * 0.02);
+    const rms = new Float32Array(Math.floor(d.length / fr));
+    for (let f = 0; f < rms.length; f++) { let q = 0; for (let k = f * fr; k < (f + 1) * fr; k++) q += d[k] * d[k]; rms[f] = Math.sqrt(q / fr) * 32768; }
+    const letters = {};
+    for (const w of S.tWords) letters[w.ayah] = (letters[w.ayah] || 0) + w.key.length;
+    const res = splitAyahs(rms, 20, t.done, letters, t.buffer.duration * 1000);
+    for (const [a, [s0, e0]] of Object.entries(res)) S.clips[a] = { take: t.id, s: s0, e: e0 };
+    t.split = true;
+  }
+  return true;
+}
+async function playClip(kind) {
   if (S.nowPlaying === kind) { stopClip(); render(true); return; }
+  stopClip();
   if (S.tOn && !S.tPaused && S.tMatched < S.tWords.length) pauseTasmee();
   const a = S.playAyah;
-  const url = kind === "me" ? S.clips[a]
-    : a === 0 ? ayahUrl(RECITERS[3], 1, 1) : ayahUrl(RECITERS[3], S.surah.number, a);
-  if (!url) return;
-  clipAudio.src = url;
-  S.nowPlaying = kind;
-  clipAudio.play().catch(() => { S.nowPlaying = ""; render(true); });
-  render(true);
+  if (kind === "sheikh") {
+    clipAudio.src = a === 0 ? ayahUrl(RECITERS[3], 1, 1) : ayahUrl(RECITERS[3], S.surah.number, a);
+    S.nowPlaying = kind;
+    clipAudio.play().catch(() => { S.nowPlaying = ""; render(true); });
+    render(true); return;
+  }
+  if (!S.clips[a]) return;
+  try {
+    if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
+    actx.resume();
+    S.nowPlaying = "me"; render(true);
+    await recFinish();
+    const t = Rec.takes[S.clips[a].take];
+    if (!t || !(await prepareTake(t))) throw 0;
+    const c = S.clips[a];
+    if (S.nowPlaying !== "me") return;
+    const src = actx.createBufferSource();
+    src.buffer = t.buffer; src.connect(actx.destination);
+    src.onended = () => { if (clipSrc === src) { clipSrc = null; S.nowPlaying = ""; render(true); } };
+    clipSrc = src;
+    src.start(0, (c.s || 0) / 1000, Math.max(0.3, ((c.e || t.buffer.duration * 1000) - (c.s || 0)) / 1000));
+  } catch (e) { S.nowPlaying = ""; S.recNote = "تعذر تشغيل تسجيلك"; render(true); }
 }
 function stepPlayAyah(d) {
   const list = [...S.tAyahsAll];
@@ -379,7 +434,7 @@ function startTasmee() {
   for (const a of ayat) if (a.number >= S.from && a.number <= S.to)
     a.words.forEach((w, i) => { const key = a.keys[i] || quranKey(w); if (key) words.push({ ayah: a.number, word: i + 1, display: w, key }); });
   recFinish();
-  Object.values(S.clips).forEach(u => URL.revokeObjectURL(u));
+  Rec.takes = {};
   stopClip();
   Object.assign(S, { tOn: true, tWords: words, tMatched: 0, tStart: 0, tErr: null, tWrong: "", tSpoken: "",
     tPaused: false, tSpeaking: false, tRetries: 0, tMistakes: [], clips: {}, playAyah: words[0]?.ayah ?? 0, recNote: "" });
@@ -400,7 +455,7 @@ function endTasmee(silent) {
   if (!silent) render();
 }
 function pauseTasmee() {
-  S.tPaused = true; S.tSpeaking = false; wordAudio.pause(); recPause();
+  S.tPaused = true; S.tSpeaking = false; wordAudio.pause(); recFinish();
   try { rec && rec.abort(); } catch (e) {}
   render();
 }
@@ -438,6 +493,7 @@ function onTasmeeSpeech(text, final) {
     if (r2.errorAt === null || r2.errorAt > r.errorAt + 1) { S.tStart = r.errorAt + 1; r = r2; }
   }
   if (S.tErr !== null && r.matched > S.tErr) { S.tErr = null; S.tWrong = ""; }
+  if (r.matched > S.tMatched) recMark(S.tMatched, r.matched);
   S.tMatched = r.matched;
   if (r.errorAt !== null) {
     S.tErr = r.errorAt; S.tWrong = r.wrong || "";

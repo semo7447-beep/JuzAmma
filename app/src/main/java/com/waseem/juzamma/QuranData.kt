@@ -249,13 +249,23 @@ fun distance(a: String, b: String): Int {
     return dp[b.length]
 }
 
+// الحروف اللي صوتها قريب: خدمة التعرّف كثير تكتب وحدة مكان الثانية
+private val soundAlike = mapOf(
+    'ث' to 'س', 'ص' to 'س', 'ذ' to 'ز', 'ظ' to 'ز', 'ض' to 'د', 'ط' to 'ت',
+    'ق' to 'ك', 'ح' to 'ه', 'ة' to 'ه', 'ى' to 'ي'
+)
+fun soundKey(k: String) = String(CharArray(k.length) { soundAlike[k[it]] ?: k[it] })
+
 fun similar(a: String, b: String): Boolean {
     if (a == b) return true
     if (a.isEmpty() || b.isEmpty()) return false
-    val d = distance(a, b)
-    val len = maxOf(a.length, b.length)
-    // أدق: فرق حرف لكل ٤ حروف تقريبًا، عشان ما يقبل كلمة ثانية بالغلط
-    return if (len <= 3) d <= 1 else d <= maxOf(1, (len * 0.25).toInt())
+    val x = soundKey(a)
+    val y = soundKey(b)
+    if (x == y) return true
+    val d = distance(x, y)
+    val len = maxOf(x.length, y.length)
+    // فرق حرف لكل ٣ حروف تقريبًا (بعد ما نساوي الحروف المتشابهة بالصوت)
+    return if (len <= 3) d <= 1 else d <= maxOf(1, Math.round(len * 0.3f))
 }
 
 // مطابقة شبه تامة (فرق حرف واحد بس)
@@ -292,6 +302,8 @@ fun alignRecitation(expected: List<TWord>, start: Int, spokenRaw: String, final:
             i == 0 && w.length < e0.length && e0.length - w.length <= 2 && e0.endsWith(w) -> { p++; i++ }
             // أول الجلسة: آخر كلمة من اللي قبل انسمعت مرة ثانية، ما هي غلط
             i == 0 && p > 0 && similar(w, exp(p - 1)!!) -> i++
+            // النتيجة المؤقتة تتغير كثير: ما نحكم بغلط إلا إذا الجهاز كمّل بعدها كلمتين
+            !final && i > spoken.size - 3 -> return TasmeeResult(p, null, null)
             // ما نتخطى أي كلمة: إذا ما تطابقت فهي غلط
             else -> return TasmeeResult(p, p, raw.getOrNull(i) ?: w, cutStart = i == 0 && e1 != null && similar(w, e1))
         }

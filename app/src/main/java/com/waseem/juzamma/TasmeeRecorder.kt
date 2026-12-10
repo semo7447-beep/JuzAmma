@@ -18,6 +18,8 @@ import kotlin.math.abs
 class TasmeeRecorder(private val file: File) {
     companion object {
         const val RATE = 16000
+        const val FRAME = 320 // ٢٠ms
+        const val FRAME_MS = 20
         val supported: Boolean get() = Build.VERSION.SDK_INT >= 33
     }
 
@@ -28,6 +30,11 @@ class TasmeeRecorder(private val file: File) {
     // آخر ٣ ثواني من الصوت: لما يرجع التطبيق يسمع، نعطيه الكلام اللي قلته وهو يجهّز
     private val ring = ArrayDeque<Pair<Long, ByteArray>>()
     @Volatile private var gapAt = -1L
+    // قوة الصوت لكل ٢٠ms: نستخدمها عشان نلقى الوقفات بين الآيات
+    private val rmsFrames = ArrayList<Float>()
+    private var frameSum = 0.0
+    private var frameCount = 0
+    fun rms(): FloatArray = synchronized(rmsFrames) { rmsFrames.toFloatArray() }
     @Volatile var samples = 0L
         private set
     @Volatile var loudSamples = 0L // عشان نعرف إذا التسجيل فعلًا فيه صوت
@@ -64,6 +71,11 @@ class TasmeeRecorder(private val file: File) {
                     bytes[2 * i] = (v and 0xff).toByte()
                     bytes[2 * i + 1] = ((v shr 8) and 0xff).toByte()
                     if (abs(v) > 1200) loudSamples++
+                    frameSum += v.toDouble() * v
+                    if (++frameCount == FRAME) {
+                        synchronized(rmsFrames) { rmsFrames += Math.sqrt(frameSum / FRAME).toFloat() }
+                        frameSum = 0.0; frameCount = 0
+                    }
                 }
                 out.write(bytes, 0, 2 * n)
                 val chunk = bytes.copyOf(2 * n)

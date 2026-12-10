@@ -143,6 +143,28 @@ class VoiceCommandsTest {
         assertFalse(r2.cutStart)
     }
 
+    @Test fun recitationSoundAlikeLetters() {
+        // الجهاز كتب "كل" و"اعوز" بدل "قل" و"اعوذ"
+        val exp = words("قل", "اعوذ", "برب", "الناس")
+        assertNull(alignRecitation(exp, 0, "كل اعوز برب الناس", true).errorAt)
+    }
+
+    @Test fun recitationPartialWaits() {
+        // نتيجة مؤقتة: الكلمة الغلط آخر شي، ننتظر قبل ما نحكم
+        val exp = words("قل", "اعوذ", "برب", "الناس")
+        assertNull(alignRecitation(exp, 0, "قل اعوذ بري", false).errorAt)
+        assertEquals(1, alignRecitation(exp, 0, "قل يا ايها الناس", false).errorAt)
+    }
+
+    @Test fun splitAyahsAtPauses() {
+        // ٣ آيات خلصت مرة وحدة بعد ٦ ثواني، وبينها وقفات عند ٢ و٤ ثواني
+        val rms = FloatArray(320) { f -> val t = f * 20; if (t in 1900..2300 || t in 3900..4300 || t < 200 || t > 6000) 50f else 3000f }
+        val clips = splitAyahs(rms, 20, listOf(1 to 6100L, 2 to 6100L, 3 to 6150L), mapOf(1 to 10, 2 to 10, 3 to 10), 6400L)
+        assertTrue(clips[1]!!.second in 1900L..2400L)
+        assertTrue(clips[2]!!.first in 1900L..2400L && clips[2]!!.second in 3900L..4400L)
+        assertTrue(clips[3]!!.first in 3900L..4400L)
+    }
+
     @Test fun recitationRejectsDifferentWord() {
         // "للكافرين" مو "للمطففين": لازم يحسبها غلط
         val exp = words("ويل", "للمطففين")

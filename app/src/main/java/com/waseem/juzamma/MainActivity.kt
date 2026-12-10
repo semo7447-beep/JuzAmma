@@ -203,6 +203,8 @@ fun AppScreen(player: ExoPlayer) {
     // لكل آية: رقم ملف التسجيل، وبداية ونهاية صوتك فيه
     val ayahClips = remember { mutableStateMapOf<Int, Triple<Int, Long, Long>>() }
     var lastBoundaryMs by remember { mutableLongStateOf(0L) }
+    // الآيات اللي خلصت في ملف التسجيل الحالي، ومتى عرفنا (نقسم عليها التسجيل لما يوقف)
+    val ayahDone = remember { mutableListOf<Pair<Int, Long>>() }
     var playAyah by remember { mutableIntStateOf(-1) }      // الآية اللي تسمع صوتك أو الشيخ فيها
     // سجل أخطاء التسميع: كل كلمة غلطت فيها، وش قلت، والصحيح
     val tasmeeMistakes = remember { mutableStateListOf<Mistake>() }
@@ -411,19 +413,29 @@ fun AppScreen(player: ExoPlayer) {
     // ===== التسميع =====
     fun recFile(i: Int) = File(File(context.cacheDir, "tasmee").apply { mkdirs() }, "session_$i.wav")
 
+    fun stopRecorder() {
+        val r = recHolder[0] ?: return
+        r.stop()
+        recHolder[0] = null
+        // نقسم التسجيل على الآيات عند الوقفات
+        if (ayahDone.isNotEmpty()) {
+            val letters = tasmeeWords.groupBy { it.ayah }.mapValues { (_, ws) -> ws.sumOf { it.key.length } }
+            splitAyahs(r.rms(), TasmeeRecorder.FRAME_MS, ayahDone.toList(), letters, r.positionMs)
+                .forEach { (a, se) -> ayahClips[a] = Triple(recFileIndex, se.first, se.second) }
+            ayahDone.clear()
+        }
+    }
+
     fun startRecorder() {
         if (!TasmeeRecorder.supported) { recOk = false; recNote = "تسجيل صوتك يحتاج أندرويد ١٣ أو أحدث"; return }
-        recHolder[0]?.stop()
+        stopRecorder()
+        ayahDone.clear()
         recFileIndex++
         val r = TasmeeRecorder(recFile(recFileIndex))
         if (r.start()) { recHolder[0] = r; recOk = true; lastBoundaryMs = 0L }
         else { recOk = false; recNote = "تعذر تشغيل التسجيل" }
     }
 
-    fun stopRecorder() {
-        recHolder[0]?.stop()
-        recHolder[0] = null
-    }
 
     // preroll = نرجع نسمع بعد ما خلصت جلسة: ناخذ معها الكلام اللي قلته وهي تجهّز
     fun listenTasmee(preroll: Boolean = false) {
@@ -561,8 +573,9 @@ fun AppScreen(player: ExoPlayer) {
 
     // تسمع صوتك في الآية، أو الشيخ الحصري المعلّم
     fun playMyAyah(a: Int) {
+        if (!ayahClips.containsKey(a)) return
+        if (!tasmeePaused) pauseTasmee() // يقفل التسجيل ويقسمه على الآيات
         val clip = ayahClips[a] ?: return
-        if (!tasmeePaused) pauseTasmee()
         val f = recFile(clip.first)
         if (!f.exists()) return
         val item = MediaItem.Builder()
@@ -636,6 +649,7 @@ fun AppScreen(player: ExoPlayer) {
                 .filter { (i, w) -> i in before until r.matched && (i == tasmeeWords.size - 1 || tasmeeWords[i + 1].ayah != w.ayah) }
                 .forEach { (_, w) ->
                     ayahClips[w.ayah] = Triple(recFileIndex, maxOf(0L, lastBoundaryMs - 300), now + 700)
+                    ayahDone += w.ayah to now
                     lastBoundaryMs = now
                     playAyah = w.ayah
                 }
@@ -746,7 +760,14 @@ fun AppScreen(player: ExoPlayer) {
 
     // نربط مستمع الصوت بآخر نسخة من الدوال
     val onFinal by rememberUpdatedState<(List<String>) -> Unit> { options ->
-        if (tasmeeOn) onTasmeeSpeech(options.first(), true) else onCommandResults(options)
+        if (tasmeeOn) {
+            // الجهاز يعطينا كذا احتمال لكلامك: ناخذ اللي يطابق القرآن أكثر
+            val best = options.maxByOrNull { o ->
+                val r = alignRecitation(tasmeeWords, tasmeeStart, o, true)
+                r.matched * 2 + if (r.errorAt == null) 1 else 0
+            } ?: options.first()
+            onTasmeeSpeech(best, true)
+        } else onCommandResults(options)
     }
     val onPartial by rememberUpdatedState<(String) -> Unit> { text ->
         if (tasmeeOn) onTasmeeSpeech(text, false)

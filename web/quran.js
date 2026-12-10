@@ -65,11 +65,16 @@ function distance(a, b) {
   }
   return dp[b.length];
 }
+const SOUND_ALIKE = { "ث": "س", "ص": "س", "ذ": "ز", "ظ": "ز", "ض": "د", "ط": "ت", "ق": "ك", "ح": "ه", "ة": "ه", "ى": "ي" };
+const soundKey = k => [...k].map(c => SOUND_ALIKE[c] || c).join("");
 function similar(a, b) {
   if (a === b) return true;
   if (!a || !b) return false;
-  const d = distance(a, b), len = Math.max(a.length, b.length);
-  return len <= 3 ? d <= 1 : d <= Math.max(1, Math.floor(len * 0.25));
+  const x = soundKey(a), y = soundKey(b);
+  if (x === y) return true;
+  const d = distance(x, y), len = Math.max(x.length, y.length);
+  // فرق حرف لكل ٣ حروف تقريبًا (بعد ما نساوي الحروف المتشابهة بالصوت)
+  return len <= 3 ? d <= 1 : d <= Math.max(1, Math.round(len * 0.3));
 }
 const closeMatch = (a, b) => a === b || (a && b && distance(a, b) <= 1);
 
@@ -88,6 +93,8 @@ function alignRecitation(expected, start, spokenRaw, final) {
     else if (i === 0 && w.length < e0.length && e0.length - w.length <= 2 && e0.endsWith(w)) { p++; i++; }
     // أول الجلسة: آخر كلمة من اللي قبل انسمعت مرة ثانية
     else if (i === 0 && p > 0 && similar(w, expected[p - 1].key)) i++;
+    // النتيجة المؤقتة تتغير كثير: ما نحكم بغلط إلا إذا الجهاز كمّل بعدها كلمتين
+    else if (!final && i > spoken.length - 3) return { matched: p, errorAt: null, wrong: null };
     else return { matched: p, errorAt: p, wrong: rawWords.filter(x => quranKey(x))[i] || w,
       cutStart: i === 0 && !!e1 && similar(w, e1) };
   }
@@ -314,4 +321,52 @@ async function loadData() {
     const keys = plain.length === words.length ? plain.map(quranKey) : words.map(quranKey);
     (AYAT[o.s] ||= []).push({ number: o.a, text, words, keys });
   }
+}
+
+// تقسيم تسجيل التسميع على الآيات عند الوقفات (نفس طريقة الأندرويد)
+function splitAyahs(rms, frameMs, done, letters, totalMs) {
+  const out = {};
+  if (!done.length || !rms.length) return out;
+  const sorted = Array.from(rms).sort((a, b) => a - b);
+  const pick = q => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * q))];
+  const noise = pick(0.15), loud = pick(0.9);
+  const thr = Math.max(noise * 1.6, noise + (loud - noise) * 0.18);
+  const ms = f => f * frameMs;
+  const silences = [];
+  let run = -1;
+  for (let f = 0; f <= rms.length; f++) {
+    const quiet = f < rms.length && rms[f] < thr;
+    if (quiet && run < 0) run = f;
+    if (!quiet && run >= 0) { if ((f - run) * frameMs >= 160) silences.push([ms(run), ms(f)]); run = -1; }
+  }
+  let firstLoud = rms.findIndex(v => v >= thr); if (firstLoud < 0) firstLoud = 0;
+  const lastLoudBefore = t => { let f = Math.min(rms.length - 1, Math.floor(t / frameMs)); while (f > 0 && rms[f] < thr) f--; return ms(f + 1); };
+  const groups = [];
+  for (const d of done) {
+    const g = groups.at(-1);
+    if (g && d[1] - g.at(-1)[1] < 700) g.push(d); else groups.push([d]);
+  }
+  let prevCut = Math.max(0, ms(firstLoud) - 250);
+  groups.forEach((g, gi) => {
+    const isLast = gi === groups.length - 1, d = g.at(-1)[1];
+    const needed = isLast ? g.length - 1 : g.length;
+    const winStart = prevCut + 400, winEnd = Math.min(totalMs, d + 300);
+    let cuts = silences.filter(([a, b]) => (a + b) / 2 >= winStart && (a + b) / 2 <= winEnd)
+      .sort((x, y) => (y[1] - y[0]) - (x[1] - x[0])).slice(0, needed).map(([a, b]) => (a + b) / 2).sort((a, b) => a - b);
+    const end = isLast ? Math.max(prevCut + 500, Math.min(totalMs, lastLoudBefore(Math.min(totalMs, d + 1200)) + 300)) : 0;
+    if (cuts.length < needed) {
+      cuts = [];
+      const spanEnd = isLast ? end : Math.max(prevCut + 500, d);
+      const w = g.map(x => Math.max(1, letters[x[0]] || 10)), total = w.reduce((a, b) => a + b, 0);
+      let acc = 0;
+      for (let k = 0; k < g.length - 1; k++) { acc += w[k]; cuts.push(prevCut + (spanEnd - prevCut) * acc / total); }
+      if (!isLast) cuts.push(spanEnd);
+    }
+    g.forEach(([ayah], k) => {
+      const e = k < cuts.length ? cuts[k] : end;
+      out[ayah] = [Math.max(0, prevCut - 100), Math.min(totalMs, e + 100)];
+      prevCut = e;
+    });
+  });
+  return out;
 }
