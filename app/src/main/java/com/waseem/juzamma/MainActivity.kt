@@ -192,6 +192,16 @@ fun AppScreen(player: ExoPlayer) {
     var tasmeeRetries by remember { mutableIntStateOf(0) }
     var speakingWord by remember { mutableStateOf(false) }
     var tasmeePaused by remember { mutableStateOf(false) }
+
+    // ===== تسجيل صوتك أثناء التسميع =====
+    val recHolder = remember { arrayOfNulls<TasmeeRecorder>(1) }
+    var recFileIndex by remember { mutableIntStateOf(0) }
+    var recOk by remember { mutableStateOf(false) }          // التسجيل شغّال مع التسميع
+    var recNote by remember { mutableStateOf("") }
+    // لكل آية: رقم ملف التسجيل، وبداية ونهاية صوتك فيه
+    val ayahClips = remember { mutableStateMapOf<Int, Triple<Int, Long, Long>>() }
+    var lastBoundaryMs by remember { mutableLongStateOf(0L) }
+    var playAyah by remember { mutableIntStateOf(-1) }      // الآية اللي تسمع صوتك أو الشيخ فيها
     // سجل أخطاء التسميع: كل كلمة غلطت فيها، وش قلت، والصحيح
     val tasmeeMistakes = remember { mutableStateListOf<Mistake>() }
 
@@ -397,9 +407,36 @@ fun AppScreen(player: ExoPlayer) {
     }
 
     // ===== التسميع =====
+    fun recFile(i: Int) = File(File(context.cacheDir, "tasmee").apply { mkdirs() }, "session_$i.wav")
+
+    fun startRecorder() {
+        if (!TasmeeRecorder.supported) { recOk = false; recNote = "تسجيل صوتك يحتاج أندرويد ١٣ أو أحدث"; return }
+        recHolder[0]?.stop()
+        recFileIndex++
+        val r = TasmeeRecorder(recFile(recFileIndex))
+        if (r.start()) { recHolder[0] = r; recOk = true; lastBoundaryMs = 0L }
+        else { recOk = false; recNote = "تعذر تشغيل التسجيل" }
+    }
+
+    fun stopRecorder() {
+        recHolder[0]?.stop()
+        recHolder[0] = null
+    }
+
     fun listenTasmee() {
         if (tasmeePaused) return // موقوف مؤقتًا: ما نسمع لين تضغط متابعة
-        recognizer.startListening(listenIntent(partial = true))
+        val intent = listenIntent(partial = true)
+        val r = recHolder[0]
+        if (recOk && r != null && android.os.Build.VERSION.SDK_INT >= 33) {
+            // نعطي خدمة التعرّف نفس صوت التسجيل
+            r.newPipe()?.let { pfd ->
+                intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, pfd)
+                intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
+                intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, android.media.AudioFormat.ENCODING_PCM_16BIT)
+                intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, TasmeeRecorder.RATE)
+            }
+        }
+        recognizer.startListening(intent)
     }
 
     // مشغل صغير لصوت الكلمة الصحيحة لما تغلط
@@ -477,7 +514,11 @@ fun AppScreen(player: ExoPlayer) {
         tasmeeRetries = 0
         tasmeePaused = false
         tasmeeMistakes.clear()
+        ayahClips.clear()
+        playAyah = -1
+        recNote = ""
         tasmeeOn = true
+        startRecorder()
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
             tasmeeSpoken = "جوالك ما فيه خدمة التعرّف على الصوت. ثبّت تطبيق قوقل (Google) وفعّل الكتابة بالصوت"
         }
@@ -485,6 +526,7 @@ fun AppScreen(player: ExoPlayer) {
     }
 
     fun endTasmee() {
+        stopRecorder()
         recognizer.cancel()
         wordPlayer.stop()
         speakingWord = false
@@ -495,6 +537,7 @@ fun AppScreen(player: ExoPlayer) {
     // إيقاف مؤقت: نوقف السماع ونحفظ مكانك
     fun pauseTasmee() {
         tasmeePaused = true
+        stopRecorder() // نقفل ملف التسجيل عشان تقدر تسمعه
         recognizer.cancel()
         wordPlayer.stop()
         speakingWord = false
@@ -503,11 +546,43 @@ fun AppScreen(player: ExoPlayer) {
 
     fun continueTasmee() {
         tasmeePaused = false
+        player.stop()
+        if (recHolder[0] == null && (recOk || recNote.isEmpty())) startRecorder()
         tasmeeStart = tasmeeErrorAt ?: tasmeeMatched
         tasmeeMatched = tasmeeStart
         tasmeeSpoken = ""
         tasmeeRetries = 0
         listenTasmee()
+    }
+
+    // تسمع صوتك في الآية، أو الشيخ الحصري المعلّم
+    fun playMyAyah(a: Int) {
+        val clip = ayahClips[a] ?: return
+        if (!tasmeePaused) pauseTasmee()
+        val f = recFile(clip.first)
+        if (!f.exists()) return
+        val item = MediaItem.Builder()
+            .setUri(android.net.Uri.fromFile(f))
+            .setMediaId("tjyou")
+            .setClippingConfiguration(
+                MediaItem.ClippingConfiguration.Builder()
+                    .setStartPositionMs(clip.second)
+                    .setEndPositionMs(clip.third)
+                    .build()
+            ).build()
+        player.setMediaItem(item)
+        player.repeatMode = Player.REPEAT_MODE_OFF
+        player.prepare(); player.play()
+        playingKey = ""
+    }
+
+    fun playSheikhAyah(a: Int) {
+        if (!tasmeePaused) pauseTasmee()
+        val url = if (a == 0) ayahUrl(reciters[3], 1, 1) else ayahUrl(reciters[3], surah.number, a)
+        player.setMediaItem(MediaItem.Builder().setUri(url).setMediaId("tjsheikh").build())
+        player.repeatMode = Player.REPEAT_MODE_OFF
+        player.prepare(); player.play()
+        playingKey = ""
     }
 
     // رجوع: لبداية الآية الحالية، وإذا كنت في أولها فللآية اللي قبلها
@@ -543,7 +618,19 @@ fun AppScreen(player: ExoPlayer) {
         }
         // إذا كان فيه غلط وقلت الكلمة الصحيحة، نشيل الغلط ونكمل
         tasmeeErrorAt?.let { if (r.matched > it) { tasmeeErrorAt = null; tasmeeWrong = "" } }
+        // آية خلصت: نحفظ مكان صوتك فيها
+        val before = tasmeeMatched
         tasmeeMatched = r.matched
+        recHolder[0]?.let { rec ->
+            val now = rec.positionMs
+            tasmeeWords.withIndex()
+                .filter { (i, w) -> i in before until r.matched && (i == tasmeeWords.size - 1 || tasmeeWords[i + 1].ayah != w.ayah) }
+                .forEach { (_, w) ->
+                    ayahClips[w.ayah] = Triple(recFileIndex, maxOf(0L, lastBoundaryMs - 300), now + 700)
+                    lastBoundaryMs = now
+                    playAyah = w.ayah
+                }
+        }
         when {
             r.errorAt != null -> {
                 tasmeeErrorAt = r.errorAt
@@ -656,7 +743,15 @@ fun AppScreen(player: ExoPlayer) {
         if (tasmeeOn) onTasmeeSpeech(text, false)
     }
     val onSpeechError by rememberUpdatedState<(Int) -> Unit> { code ->
-        if (tasmeeOn && speakingWord) {
+        if (tasmeeOn && recOk && (code == SpeechRecognizer.ERROR_AUDIO || code == SpeechRecognizer.ERROR_CLIENT ||
+                code == SpeechRecognizer.ERROR_SERVER || code == 13 /* لغة/مصدر غير مدعوم */) && tasmeeMatched == 0
+        ) {
+            // خدمة التعرّف في جوالك ما تقبل صوت التسجيل: نكمل التسميع بدون تسجيل
+            stopRecorder()
+            recOk = false
+            recNote = "جوالك ما يسمح بالتسجيل مع التسميع، فكمّلنا بدون تسجيل"
+            listenTasmee()
+        } else if (tasmeeOn && speakingWord) {
             // الجوال يتكلم الحين، ما نسوي شي
         } else if (tasmeeOn && tasmeeMatched < tasmeeWords.size) {
             // في التسميع: إذا سكت شوي نرجع نسمع تلقائيًا
@@ -810,7 +905,7 @@ fun AppScreen(player: ExoPlayer) {
         tjOn = false
     }
 
-    DisposableEffect(Unit) { onDispose { tjStopRecording() } }
+    DisposableEffect(Unit) { onDispose { tjStopRecording(); stopRecorder() } }
     BackHandler(enabled = tjOn) { endTajweedPractice() }
 
     fun onTasmeeClick() {
@@ -1180,6 +1275,22 @@ fun AppScreen(player: ExoPlayer) {
                     speaking = speakingWord,
                     paused = tasmeePaused,
                     mistakes = tasmeeMistakes,
+                    playAyah = playAyah,
+                    hasMyVoice = ayahClips.containsKey(playAyah),
+                    recNote = recNote,
+                    nowPlaying = if (isPlaying) nowPlayingId else "",
+                    onPrevAyah = {
+                        val opts = listOfNotNull(if (from == 1) 0 else null) + (from..to).toList()
+                        val i = opts.indexOf(playAyah)
+                        playAyah = opts.getOrElse(if (i <= 0) 0 else i - 1) { opts.first() }
+                    },
+                    onNextAyah = {
+                        val opts = listOfNotNull(if (from == 1) 0 else null) + (from..to).toList()
+                        val i = opts.indexOf(playAyah)
+                        playAyah = opts.getOrElse(i + 1) { opts.last() }
+                    },
+                    onMyVoice = { playMyAyah(playAyah) },
+                    onSheikh = { playSheikhAyah(if (playAyah < 0) (if (from == 1) 0 else from) else playAyah) },
                     onPause = { pauseTasmee() },
                     onContinue = { continueTasmee() },
                     onBack = { backTasmee() },
@@ -1432,6 +1543,14 @@ fun TasmeePanel(
     speaking: Boolean,
     paused: Boolean,
     mistakes: List<Mistake>,
+    playAyah: Int,
+    hasMyVoice: Boolean,
+    recNote: String,
+    nowPlaying: String,
+    onPrevAyah: () -> Unit,
+    onNextAyah: () -> Unit,
+    onMyVoice: () -> Unit,
+    onSheikh: () -> Unit,
     onPause: () -> Unit,
     onContinue: () -> Unit,
     onBack: () -> Unit,
@@ -1454,6 +1573,50 @@ fun TasmeePanel(
             modifier = Modifier.weight(1f)
         )
     }
+    // ===== صوتي والشيخ (مكان تحديد الآيات) =====
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(
+            Modifier.size(40.dp).clip(CircleShape).background(PanelSoft).clickable(onClick = onPrevAyah),
+            contentAlignment = Alignment.Center
+        ) { Text("›", color = PanelText, fontSize = 22.sp, fontWeight = FontWeight.Bold) }
+        Text(
+            when {
+                playAyah < 0 -> "اختر آية"
+                playAyah == 0 -> "البسملة"
+                else -> "آية ${arabicDigits(playAyah)}"
+            },
+            color = PanelText, fontWeight = FontWeight.Bold, fontSize = 15.sp,
+            modifier = Modifier.width(64.dp), textAlign = TextAlign.Center
+        )
+        Box(
+            Modifier.size(40.dp).clip(CircleShape).background(PanelSoft).clickable(onClick = onNextAyah),
+            contentAlignment = Alignment.Center
+        ) { Text("‹", color = PanelText, fontSize = 22.sp, fontWeight = FontWeight.Bold) }
+        Button(
+            onClick = onMyVoice,
+            enabled = hasMyVoice,
+            modifier = Modifier.weight(1f).height(44.dp),
+            shape = RoundedCornerShape(14.dp),
+            contentPadding = PaddingValues(horizontal = 4.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = if (nowPlaying == "tjyou") Yellow else PanelSoft,
+                contentColor = if (nowPlaying == "tjyou") Ink else PanelText
+            )
+        ) { Text("🎙 صوتي", fontWeight = FontWeight.Bold, maxLines = 1) }
+        Button(
+            onClick = onSheikh,
+            modifier = Modifier.weight(1f).height(44.dp),
+            shape = RoundedCornerShape(14.dp),
+            contentPadding = PaddingValues(horizontal = 4.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = if (nowPlaying == "tjsheikh") Yellow else PanelSoft,
+                contentColor = if (nowPlaying == "tjsheikh") Ink else PanelText
+            )
+        ) { Text("📖 الشيخ", fontWeight = FontWeight.Bold, maxLines = 1) }
+    }
+    if (recNote.isNotEmpty()) Text(recNote, color = PanelMuted, fontSize = 12.sp)
+    else if (!hasMyVoice && playAyah < 1) Text("صوتك يتسجّل وأنت تقرأ، وبعد كل آية تقدر تسمعه وتقارنه بالشيخ", color = PanelMuted, fontSize = 12.sp)
+
     LinearProgressIndicator(
         progress = { if (words.isEmpty()) 0f else matched.toFloat() / words.size },
         modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
