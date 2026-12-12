@@ -198,7 +198,8 @@ function newRec(mode) {
       let text = "", final = true;
       for (const res of e.results) {
         let best = res[0].transcript;
-        if (res.isFinal && res.length > 1) {
+        const firstSlip = (alignRecitation(S.tWords, S.tStart, (text + " " + best).trim(), true).wrong || "").includes("نطقتها");
+        if (res.isFinal && res.length > 1 && !firstSlip) {
           const score = t => { const r = alignRecitation(S.tWords, S.tStart, (text + " " + t).trim(), true); return r.matched * 2 + (r.errorAt === null ? 1 : 0); };
           for (const alt of res) if (score(alt.transcript) > score(best)) best = alt.transcript;
         }

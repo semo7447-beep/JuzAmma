@@ -143,10 +143,13 @@ class VoiceCommandsTest {
         assertFalse(r2.cutStart)
     }
 
-    @Test fun recitationSoundAlikeLetters() {
-        // الجهاز كتب "كل" و"اعوز" بدل "قل" و"اعوذ"
+    @Test fun recitationPronunciationSlip() {
+        // "اعوز" بدل "اعوذ": غلط في نطق الذال
         val exp = words("قل", "اعوذ", "برب", "الناس")
-        assertNull(alignRecitation(exp, 0, "كل اعوز برب الناس", true).errorAt)
+        val r = alignRecitation(exp, 0, "قل اعوز برب الناس", true)
+        assertEquals(1, r.errorAt)
+        assertTrue(r.wrongWord!!.contains("الذال نطقتها الزاي"))
+        assertEquals(0, alignRecitation(exp, 0, "كل اعوذ برب الناس", true).errorAt)
     }
 
     @Test fun recitationPartialWaits() {
@@ -163,6 +166,20 @@ class VoiceCommandsTest {
         assertTrue(clips[1]!!.second in 1900L..2400L)
         assertTrue(clips[2]!!.first in 1900L..2400L && clips[2]!!.second in 3900L..4400L)
         assertTrue(clips[3]!!.first in 3900L..4400L)
+    }
+
+    @Test fun recitationSmartContext() {
+        val exp = words("قل", "يا", "ايها", "الكافرون")
+        // "الكافرون" انسمعت "الكافرين" وهي آخر كلمة: نقبلها
+        assertNull(alignRecitation(exp, 0, "قل يا ايها الكافرين", true).errorAt)
+        // "ايها" انسمعت "ايه" بس اللي بعدها صح: نقبلها
+        assertNull(alignRecitation(exp, 0, "قل يا ايه الكافرون", true).errorAt)
+        // صوت جانبي في النص
+        assertNull(alignRecitation(exp, 0, "قل اه يا ايها الكافرون", true).errorAt)
+        // صححت نفسك على طول
+        assertNull(alignRecitation(exp, 0, "قل يا ايها المؤمنون الكافرون", true).errorAt)
+        // بس كلمة ثانية تمامًا تبقى غلط
+        assertEquals(3, alignRecitation(exp, 0, "قل يا ايها المؤمنون", true).errorAt)
     }
 
     @Test fun recitationRejectsDifferentWord() {

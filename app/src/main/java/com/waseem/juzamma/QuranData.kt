@@ -249,19 +249,52 @@ fun distance(a: String, b: String): Int {
     return dp[b.length]
 }
 
-// الحروف اللي صوتها قريب: خدمة التعرّف كثير تكتب وحدة مكان الثانية
-private val soundAlike = mapOf(
-    'ث' to 'س', 'ص' to 'س', 'ذ' to 'ز', 'ظ' to 'ز', 'ض' to 'د', 'ط' to 'ت',
-    'ق' to 'ك', 'ح' to 'ه', 'ة' to 'ه', 'ى' to 'ي'
+// فروق كتابة بس (مو نطق): نساويها
+private val soundAlike = mapOf('ة' to 'ه', 'ى' to 'ي')
+
+// حروف مخارجها قريبة: لو قلت وحدة مكان الثانية فهذا غلط في النطق (مثل أعوز بدل أعوذ)
+private val letterNames = mapOf(
+    'ذ' to "الذال", 'ز' to "الزاي", 'ظ' to "الظاء", 'ض' to "الضاد", 'د' to "الدال",
+    'ث' to "الثاء", 'س' to "السين", 'ص' to "الصاد", 'ت' to "التاء", 'ط' to "الطاء",
+    'ق' to "القاف", 'ك' to "الكاف", 'ح' to "الحاء", 'ه' to "الهاء"
 )
+private val closeLetters = listOf("ذز", "ذد", "ظز", "ظض", "ضد", "ذظ", "ثس", "ثت", "صس", "طت", "قك", "حه")
+    .flatMap { listOf(it[0] to it[1], it[1] to it[0]) }.toSet()
+
+// إذا الكلمة نفسها بس حرف (أو أكثر) انقال بحرف قريب منه: نرجع وصف الغلط، مثل "الذال نطقتها الزاي"
+fun pronunciationSlip(said: String, correct: String): String? {
+    if (said.length != correct.length || said == correct) return null
+    val diffs = said.indices.filter { said[it] != correct[it] }
+    if (diffs.isEmpty() || diffs.size > 2) return null
+    if (!diffs.all { (correct[it] to said[it]) in closeLetters }) return null
+    return diffs.joinToString("، ") { "${letterNames[correct[it]]} نطقتها ${letterNames[said[it]]}" }
+}
 fun soundKey(k: String) = String(CharArray(k.length) { soundAlike[k[it]] ?: k[it] })
+
+// هيكل الكلمة: بدون حروف المد في وسطها (الرحمان = الرحمن)
+fun skeleton(k: String) = if (k.length <= 2) k else k[0] + k.substring(1).filter { it != 'ا' && it != 'و' && it != 'ي' }
+
+// تشابه أوسع: نستخدمه بس لما يكون فيه دليل من اللي بعدها إنك قرأت صح
+fun looseSimilar(a: String, b: String): Boolean {
+    if (similar(a, b)) return true
+    if (a.isEmpty() || b.isEmpty()) return false
+    val x = soundKey(a); val y = soundKey(b)
+    val len = maxOf(x.length, y.length)
+    if (len < 4) return false
+    if (distance(skeleton(x), skeleton(y)) <= 1) return true
+    // لازم يبدأ أو ينتهي بنفس الحرف، والفرق ما يزيد عن الثلث
+    return (x.first() == y.first() || x.last() == y.last()) && distance(x, y) <= len / 3
+}
+
+// كلمات يقولها الجهاز من الأصوات الجانبية (تنهيدة، تردد): نتجاهلها
+private val fillers = setOf("اه", "ام", "امم", "ااه", "هم", "اا", "ء")
 
 fun similar(a: String, b: String): Boolean {
     if (a == b) return true
     if (a.isEmpty() || b.isEmpty()) return false
     val x = soundKey(a)
     val y = soundKey(b)
-    if (x == y) return true
+    if (x == y || (x.length >= 4 && skeleton(x) == skeleton(y))) return true
     val d = distance(x, y)
     val len = maxOf(x.length, y.length)
     // فرق حرف لكل ٣ حروف تقريبًا (بعد ما نساوي الحروف المتشابهة بالصوت)
@@ -293,7 +326,11 @@ fun alignRecitation(expected: List<TWord>, start: Int, spokenRaw: String, final:
         val w = spoken[i]
         val e0 = exp(p)!!
         val e1 = exp(p + 1)
+        val slip = pronunciationSlip(soundKey(w), soundKey(e0))
         when {
+            // الكلمة صح بس حرف منها انقال بمخرج ثاني (أعوز بدل أعوذ): غلط نطق
+            slip != null && !final && i > spoken.size - 3 -> return TasmeeResult(p, null, null)
+            slip != null -> return TasmeeResult(p, p, "${raw.getOrNull(i) ?: w} ($slip)")
             similar(w, e0) -> { p++; i++ }
             // الجهاز أحيانًا يقسم كلمة لكلمتين أو يدمج كلمتين في وحدة: نقبلها بس إذا كانت مطابقة تقريبًا
             i + 1 < spoken.size && closeMatch(w + spoken[i + 1], e0) -> { p++; i += 2 }
@@ -302,6 +339,14 @@ fun alignRecitation(expected: List<TWord>, start: Int, spokenRaw: String, final:
             i == 0 && w.length < e0.length && e0.length - w.length <= 2 && e0.endsWith(w) -> { p++; i++ }
             // أول الجلسة: آخر كلمة من اللي قبل انسمعت مرة ثانية، ما هي غلط
             i == 0 && p > 0 && similar(w, exp(p - 1)!!) -> i++
+            // صوت جانبي ("اه"، "امم"): نتجاهله
+            w in fillers -> i++
+            // الجهاز سمع الكلمة غلط شوي، لكن اللي بعدها مطابقة: يعني قرأتها صح
+            e1 != null && i + 1 < spoken.size && looseSimilar(w, e0) && similar(spoken[i + 1], e1) -> { p++; i++ }
+            // آخر كلمة في الجلسة وما بعدها شي نتأكد منه: نقبلها إذا قريبة
+            final && i == spoken.size - 1 && looseSimilar(w, e0) -> { p++; i++ }
+            // صححت نفسك على طول: الكلمة اللي بعدها هي الصحيحة
+            i + 1 < limit && similar(spoken[i + 1], e0) && !similar(spoken[i + 1], e1 ?: "") -> i++
             // النتيجة المؤقتة تتغير كثير: ما نحكم بغلط إلا إذا الجهاز كمّل بعدها كلمتين
             !final && i > spoken.size - 3 -> return TasmeeResult(p, null, null)
             // ما نتخطى أي كلمة: إذا ما تطابقت فهي غلط

@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -403,6 +404,17 @@ fun AppScreen(player: ExoPlayer) {
         putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ar-SA")
         putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, "ar-SA")
         putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+        // نقول للجهاز وش الكلمات المتوقعة الحين، عشان يميل لها وهو يسمع (أندرويد ١٣ وأحدث)
+        if (tasmeeOn && Build.VERSION.SDK_INT >= 33) {
+            val from = tasmeeErrorAt ?: tasmeeMatched
+            val next = tasmeeWords.drop(maxOf(0, from - 1)).take(25)
+            if (next.isNotEmpty()) {
+                val bias = ArrayList<String>()
+                bias += next.windowed(4, 2, partialWindows = true).map { ws -> ws.joinToString(" ") { it.key } }
+                bias += next.map { it.key }.distinct()
+                putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, bias)
+            }
+        }
         if (partial) {
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 4000L)
@@ -762,7 +774,9 @@ fun AppScreen(player: ExoPlayer) {
     val onFinal by rememberUpdatedState<(List<String>) -> Unit> { options ->
         if (tasmeeOn) {
             // الجهاز يعطينا كذا احتمال لكلامك: ناخذ اللي يطابق القرآن أكثر
-            val best = options.maxByOrNull { o ->
+            // إلا إذا أول احتمال فيه غلط نطق: نحاسبك عليه
+            val first = alignRecitation(tasmeeWords, tasmeeStart, options.first(), true)
+            val best = if (first.wrongWord?.contains("نطقتها") == true) options.first() else options.maxByOrNull { o ->
                 val r = alignRecitation(tasmeeWords, tasmeeStart, o, true)
                 r.matched * 2 + if (r.errorAt == null) 1 else 0
             } ?: options.first()

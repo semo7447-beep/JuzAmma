@@ -65,13 +65,37 @@ function distance(a, b) {
   }
   return dp[b.length];
 }
-const SOUND_ALIKE = { "ث": "س", "ص": "س", "ذ": "ز", "ظ": "ز", "ض": "د", "ط": "ت", "ق": "ك", "ح": "ه", "ة": "ه", "ى": "ي" };
+// فروق كتابة بس (مو نطق)
+const SOUND_ALIKE = { "ة": "ه", "ى": "ي" };
+// حروف مخارجها قريبة: لو قلت وحدة مكان الثانية فهذا غلط في النطق (مثل أعوز بدل أعوذ)
+const LETTER_NAMES = { "ذ": "الذال", "ز": "الزاي", "ظ": "الظاء", "ض": "الضاد", "د": "الدال", "ث": "الثاء", "س": "السين",
+  "ص": "الصاد", "ت": "التاء", "ط": "الطاء", "ق": "القاف", "ك": "الكاف", "ح": "الحاء", "ه": "الهاء" };
+const CLOSE_LETTERS = new Set(["ذز", "ذد", "ظز", "ظض", "ضد", "ذظ", "ثس", "ثت", "صس", "طت", "قك", "حه"].flatMap(p => [p, p[1] + p[0]]));
+function pronunciationSlip(said, correct) {
+  if (said.length !== correct.length || said === correct) return null;
+  const diffs = [...said].map((c, i) => i).filter(i => said[i] !== correct[i]);
+  if (!diffs.length || diffs.length > 2 || !diffs.every(i => CLOSE_LETTERS.has(correct[i] + said[i]))) return null;
+  return diffs.map(i => `${LETTER_NAMES[correct[i]]} نطقتها ${LETTER_NAMES[said[i]]}`).join("، ");
+}
 const soundKey = k => [...k].map(c => SOUND_ALIKE[c] || c).join("");
+// هيكل الكلمة: بدون حروف المد في وسطها (الرحمان = الرحمن)
+const skeleton = k => k.length <= 2 ? k : k[0] + [...k.slice(1)].filter(c => c !== "ا" && c !== "و" && c !== "ي").join("");
+// تشابه أوسع: بس لما يكون فيه دليل من اللي بعدها إنك قرأت صح
+function looseSimilar(a, b) {
+  if (similar(a, b)) return true;
+  if (!a || !b) return false;
+  const x = soundKey(a), y = soundKey(b);
+  const len = Math.max(x.length, y.length);
+  if (len < 4) return false;
+  if (distance(skeleton(x), skeleton(y)) <= 1) return true;
+  return (x[0] === y[0] || x.at(-1) === y.at(-1)) && distance(x, y) <= Math.floor(len / 3);
+}
+const FILLERS = new Set(["اه", "ام", "امم", "ااه", "هم", "اا", "ء"]);
 function similar(a, b) {
   if (a === b) return true;
   if (!a || !b) return false;
   const x = soundKey(a), y = soundKey(b);
-  if (x === y) return true;
+  if (x === y || (x.length >= 4 && skeleton(x) === skeleton(y))) return true;
   const d = distance(x, y), len = Math.max(x.length, y.length);
   // فرق حرف لكل ٣ حروف تقريبًا (بعد ما نساوي الحروف المتشابهة بالصوت)
   return len <= 3 ? d <= 1 : d <= Math.max(1, Math.round(len * 0.3));
@@ -86,6 +110,12 @@ function alignRecitation(expected, start, spokenRaw, final) {
   let p = start, i = 0;
   while (i < limit && p < expected.length) {
     const w = spoken[i], e0 = expected[p].key, e1 = expected[p + 1]?.key;
+    // الكلمة صح بس حرف منها انقال بمخرج ثاني (أعوز بدل أعوذ): غلط نطق
+    const slip = pronunciationSlip(soundKey(w), soundKey(e0));
+    if (slip) {
+      if (!final && i > spoken.length - 3) return { matched: p, errorAt: null, wrong: null };
+      return { matched: p, errorAt: p, wrong: `${rawWords.filter(x => quranKey(x))[i] || w} (${slip})` };
+    }
     if (similar(w, e0)) { p++; i++; }
     else if (i + 1 < spoken.length && closeMatch(w + spoken[i + 1], e0)) { p++; i += 2; }
     else if (e1 && closeMatch(w, e0 + e1)) { p += 2; i++; }
@@ -93,6 +123,14 @@ function alignRecitation(expected, start, spokenRaw, final) {
     else if (i === 0 && w.length < e0.length && e0.length - w.length <= 2 && e0.endsWith(w)) { p++; i++; }
     // أول الجلسة: آخر كلمة من اللي قبل انسمعت مرة ثانية
     else if (i === 0 && p > 0 && similar(w, expected[p - 1].key)) i++;
+    // صوت جانبي ("اه"، "امم"): نتجاهله
+    else if (FILLERS.has(w)) i++;
+    // الجهاز سمع الكلمة غلط شوي، لكن اللي بعدها مطابقة: يعني قرأتها صح
+    else if (e1 && i + 1 < spoken.length && looseSimilar(w, e0) && similar(spoken[i + 1], e1)) { p++; i++; }
+    // آخر كلمة وما بعدها شي نتأكد منه: نقبلها إذا قريبة
+    else if (final && i === spoken.length - 1 && looseSimilar(w, e0)) { p++; i++; }
+    // صححت نفسك على طول
+    else if (i + 1 < limit && similar(spoken[i + 1], e0) && !similar(spoken[i + 1], e1 || "")) i++;
     // النتيجة المؤقتة تتغير كثير: ما نحكم بغلط إلا إذا الجهاز كمّل بعدها كلمتين
     else if (!final && i > spoken.length - 3) return { matched: p, errorAt: null, wrong: null };
     else return { matched: p, errorAt: p, wrong: rawWords.filter(x => quranKey(x))[i] || w,
