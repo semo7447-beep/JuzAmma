@@ -145,7 +145,7 @@ fun shareApp(context: Context) {
 fun AppScreen(player: ExoPlayer) {
     val context = LocalContext.current
 
-    var surah by remember { mutableStateOf(juzAmma.first { it.number == 83 }) }
+    var surah by remember { mutableStateOf(juzAmma.first { it.number == 114 }) }
     var reciter by remember { mutableStateOf(reciters[1]) }
     var ayat by remember { mutableStateOf<List<Ayah>>(emptyList()) }
     var tajSegs by remember { mutableStateOf<List<List<Seg>>?>(null) }

@@ -3,8 +3,8 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 const S = {
-  surah: JUZ_AMMA.find(s => s.number === 83),
-  reciter: 1, from: 1, to: 36, loop: true, tajweed: false, zoom: 1, panelOpen: window.innerHeight > 760,
+  surah: JUZ_AMMA.find(s => s.number === 114),
+  reciter: 1, from: 1, to: 6, loop: true, tajweed: false, zoom: 1, panelOpen: window.innerHeight > 760,
   playing: false, current: -1, playingKey: "", playError: false, lastHeard: "", listening: false,
   taj: null, tajError: false,
   // التسميع
