@@ -168,7 +168,7 @@ fun AppScreen(player: ExoPlayer) {
     var mFromSurah by remember { mutableStateOf(juzAmma.last()) }        // الناس
     var mFromAyah by remember { mutableStateOf("1") }
     var mToSurah by remember { mutableStateOf(juzAmma.first { it.number == 109 }) } // الكافرون
-    var mToAyah by remember { mutableStateOf("2") }
+    var mToAyah by remember { mutableStateOf("6") } // السورة كاملة
     var announce by remember { mutableStateOf(true) } // يقول اسم السورة قبل ما يبدأها
     var preparing by remember { mutableStateOf(false) }
 
@@ -196,6 +196,10 @@ fun AppScreen(player: ExoPlayer) {
 
     // ===== تسجيل صوتك أثناء التسميع =====
     val recHolder = remember { arrayOfNulls<TasmeeRecorder>(1) }
+    // نموذج القرآن داخل التطبيق: يسمعك وأنت تقرأ بدون إنترنت (إذا ما اشتغل نرجع لخدمة قوقل)
+    val liveHolder = remember { arrayOfNulls<LiveListener>(1) }
+    val liveCb = remember { arrayOfNulls<(String, Boolean) -> Unit>(1) }
+    LaunchedEffect(Unit) { QuranAsr.load(context) }
     // الجلسة الحالية بدأت تلقائيًا بعد ما خلصت اللي قبلها (مو بعد غلط أو أول التسميع)
     val autoSession = remember { booleanArrayOf(false) }
     var recFileIndex by remember { mutableIntStateOf(0) }
@@ -335,6 +339,13 @@ fun AppScreen(player: ExoPlayer) {
         engine = TextToSpeech(context) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 engine?.language = Locale("ar")
+                // نختار أوضح صوت عربي في الجوال (الأعلى جودة، ويفضّل صوت قوقل الطبيعي اللي يشتغل بالنت)
+                try {
+                    engine?.voices?.filter { it.locale.language == "ar" && !it.features.contains("notInstalled") }
+                        ?.maxWithOrNull(compareBy({ it.quality }, { it.isNetworkConnectionRequired }))
+                        ?.let { engine?.voice = it }
+                } catch (e: Exception) { }
+                engine?.setSpeechRate(0.85f)
                 tts.value = engine
             }
         }
@@ -438,12 +449,19 @@ fun AppScreen(player: ExoPlayer) {
         }
     }
 
+    fun liveEngine(): LiveListener? {
+        liveHolder[0]?.let { return it }
+        val asr = QuranAsr.get() ?: return null
+        return LiveListener(asr) { t, f -> liveCb[0]?.invoke(t, f) }.also { liveHolder[0] = it }
+    }
+
     fun startRecorder() {
-        if (!TasmeeRecorder.supported) { recOk = false; recNote = "تسجيل صوتك يحتاج أندرويد ١٣ أو أحدث"; return }
+        if (!TasmeeRecorder.supported && QuranAsr.get() == null) { recOk = false; recNote = "تسجيل صوتك يحتاج أندرويد ١٣ أو أحدث"; return }
         stopRecorder()
         ayahDone.clear()
         recFileIndex++
         val r = TasmeeRecorder(recFile(recFileIndex))
+        r.listener = { b, n -> liveHolder[0]?.feed(b, n) }
         if (r.start()) { recHolder[0] = r; recOk = true; lastBoundaryMs = 0L }
         else { recOk = false; recNote = "تعذر تشغيل التسجيل" }
     }
@@ -453,6 +471,12 @@ fun AppScreen(player: ExoPlayer) {
     fun listenTasmee(preroll: Boolean = false) {
         if (tasmeePaused) return // موقوف مؤقتًا: ما نسمع لين تضغط متابعة
         autoSession[0] = preroll
+        val live = liveEngine()
+        if (live != null && recHolder[0] != null) {
+            live.start(keep = preroll)
+            listening = true
+            return
+        }
         val intent = listenIntent(partial = true)
         val r = recHolder[0]
         if (recOk && r != null && android.os.Build.VERSION.SDK_INT >= 33) {
@@ -503,7 +527,7 @@ fun AppScreen(player: ExoPlayer) {
 
     fun sayCorrectWord(i: Int) {
         val w = tasmeeWords.getOrNull(i) ?: return
-        recognizer.cancel()
+        recognizer.cancel(); liveHolder[0]?.pause()
         listening = false
         speakingWord = true
         pendingWordUrls.clear()
@@ -521,7 +545,7 @@ fun AppScreen(player: ExoPlayer) {
 
     fun startTasmee(f: Int = from, t: Int = to) {
         if (ayat.isEmpty()) return
-        recognizer.cancel()
+        recognizer.cancel(); liveHolder[0]?.pause()
         wordPlayer.stop()
         speakingWord = false
         stopPlaying()
@@ -555,7 +579,7 @@ fun AppScreen(player: ExoPlayer) {
 
     fun endTasmee() {
         stopRecorder()
-        recognizer.cancel()
+        recognizer.cancel(); liveHolder[0]?.pause()
         wordPlayer.stop()
         speakingWord = false
         listening = false
@@ -566,7 +590,7 @@ fun AppScreen(player: ExoPlayer) {
     fun pauseTasmee() {
         tasmeePaused = true
         stopRecorder() // نقفل ملف التسجيل عشان تقدر تسمعه
-        recognizer.cancel()
+        recognizer.cancel(); liveHolder[0]?.pause()
         wordPlayer.stop()
         speakingWord = false
         listening = false
@@ -617,7 +641,7 @@ fun AppScreen(player: ExoPlayer) {
     // رجوع: لبداية الآية الحالية، وإذا كنت في أولها فللآية اللي قبلها
     fun backTasmee() {
         if (tasmeeWords.isEmpty()) return
-        recognizer.cancel()
+        recognizer.cancel(); liveHolder[0]?.pause()
         wordPlayer.stop()
         speakingWord = false
         val pos = (tasmeeErrorAt ?: tasmeeMatched).coerceAtMost(tasmeeWords.size - 1)
@@ -678,7 +702,7 @@ fun AppScreen(player: ExoPlayer) {
                 sayCorrectWord(r.errorAt)
             }
             r.matched >= tasmeeWords.size -> {
-                recognizer.cancel()
+                recognizer.cancel(); liveHolder[0]?.pause()
                 listening = false
             }
             final -> {
@@ -687,6 +711,8 @@ fun AppScreen(player: ExoPlayer) {
             }
         }
     }
+    liveCb[0] = { t, f -> onTasmeeSpeech(t, f) }
+
 
     // ===== الأوامر الصوتية =====
     // جملة وحدة ممكن فيها أكثر من أمر، ننفذها كلها مع بعض
@@ -951,7 +977,7 @@ fun AppScreen(player: ExoPlayer) {
         tjOn = false
     }
 
-    DisposableEffect(Unit) { onDispose { tjStopRecording(); stopRecorder() } }
+    DisposableEffect(Unit) { onDispose { tjStopRecording(); stopRecorder(); liveHolder[0]?.release(); liveHolder[0] = null } }
     BackHandler(enabled = tjOn) { endTajweedPractice() }
 
     fun onTasmeeClick() {
@@ -1402,6 +1428,20 @@ fun AppScreen(player: ExoPlayer) {
                             )
                             Spacer(Modifier.width(8.dp))
                             Text("يقول اسم السورة قبل ما يبدأها", color = PanelText, fontSize = 14.sp)
+                        }
+                        // كل سورة ومن أي آية لأي آية
+                        Column(
+                            Modifier.fillMaxWidth().heightIn(max = 170.dp).clip(RoundedCornerShape(12.dp)).background(PanelSoft)
+                                .verticalScroll(rememberScrollState()).padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            multiOrder(mFromSurah, mToSurah).forEach { ms ->
+                                val (f, t) = multiRangeFor(ms, mFromSurah, mFromAyah, mToSurah, mToAyah)
+                                Row(Modifier.fillMaxWidth()) {
+                                    Text("سورة ${ms.name}", color = PanelText, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                    Text("من آية ${arabicDigits(f)} إلى ${arabicDigits(t)}", color = if (f == 1 && t == ms.ayahCount) PanelMuted else Yellow, fontSize = 14.sp)
+                                }
+                            }
                         }
                         Text(
                             if (preparing) "جاري التجهيز…"

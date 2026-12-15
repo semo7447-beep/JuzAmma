@@ -14,7 +14,7 @@ const S = {
   clips: {}, playAyah: 0, recNote: "", nowPlaying: "",
   // عدة سور
   multiOn: false, mFrom: JUZ_AMMA.find(s => s.number === 114), mFromAyah: 1,
-  mTo: JUZ_AMMA.find(s => s.number === 109), mToAyah: 2, announce: true, multiKey: ""
+  mTo: JUZ_AMMA.find(s => s.number === 109), mToAyah: 6, announce: true, multiKey: ""
 };
 try { const z = parseFloat(localStorage.getItem("zoom")); if (z) S.zoom = z; } catch (e) {}
 
@@ -57,8 +57,11 @@ function announceSurah(text) {
     if (!window.speechSynthesis) throw 0;
     speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(text);
-    u.lang = "ar-SA"; u.rate = 0.9;
-    const v = speechSynthesis.getVoices().find(v => v.lang && v.lang.startsWith("ar"));
+    u.lang = "ar-SA"; u.rate = 0.85;
+    // أوضح صوت عربي: نفضّل الأصوات المحسّنة (Enhanced / Premium) والطبيعية
+    const ar = speechSynthesis.getVoices().filter(v => v.lang && v.lang.startsWith("ar"));
+    const rank = v => (/premium/i.test(v.name) ? 3 : /enhanced|natural|neural/i.test(v.name) ? 2 : 0) + (v.localService ? 0 : 1);
+    const v = ar.sort((a, b) => rank(b) - rank(a))[0];
     if (v) u.voice = v;
     u.onend = next; u.onerror = next;
     S.playing = true;
@@ -92,7 +95,7 @@ function startMulti() {
   for (const s of multiOrder(S.mFrom, S.mTo)) {
     const [f, t] = multiRangeFor(s, S.mFrom, S.mFromAyah, S.mTo, S.mToAyah);
     const base = { surah: s, from: f, to: t };
-    if (S.announce) playlist.push({ ...base, say: "سورة " + s.name, id: -1 });
+    if (S.announce) playlist.push({ ...base, say: announceText(s), id: -1 });
     if (r.surahServer) playlist.push({ ...base, url: surahUrl(r.surahServer, s.number), id: -1 });
     else {
       if (f === 1) playlist.push({ ...base, url: ayahUrl(r, 1, 1), id: 0 });
@@ -734,6 +737,10 @@ function multiFields() {
       <button class="btn" data-a="juz">الجزء كامل</button>
       <button class="btn" data-a="flip">عكس الترتيب</button>
     </div>
+    <div class="mlist">${multiOrder(S.mFrom, S.mTo).map(ms => {
+      const [f, t] = multiRangeFor(ms, S.mFrom, S.mFromAyah, S.mTo, S.mToAyah);
+      return `<div class="mrow"><b>سورة ${ms.name}</b><span class="${f === 1 && t === ms.count ? "" : "part"}">من آية ${arabicDigits(f)} إلى ${arabicDigits(t)}</span></div>`;
+    }).join("")}</div>
     <div class="status">${arabicDigits(n)} ${n > 10 ? "سورة" : n > 2 ? "سور" : "سورة"} · ${S.mFrom.number > S.mTo.number ? "من الأخير للأول" : "بالترتيب"}</div>`;
 }
 

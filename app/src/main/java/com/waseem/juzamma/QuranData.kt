@@ -305,7 +305,8 @@ fun similar(a: String, b: String): Boolean {
 fun closeMatch(a: String, b: String): Boolean = a == b || (a.isNotEmpty() && b.isNotEmpty() && distance(a, b) <= 1)
 
 // كلمة متوقعة في التسميع
-data class TWord(val ayah: Int, val word: Int, val display: String, val key: String)
+// rasm = الكلمة بالرسم العثماني بدون تشكيل (نموذج القرآن أحيانًا يكتبها كذا)
+data class TWord(val ayah: Int, val word: Int, val display: String, val key: String, val rasm: String = quranKey(display))
 
 // غلط في التسميع: رقم الكلمة، الآية، الكلمة الصحيحة، واللي قاله المستخدم
 data class Mistake(val index: Int, val ayah: Int, val correct: String, val said: String)
@@ -326,8 +327,11 @@ fun alignRecitation(expected: List<TWord>, start: Int, spokenRaw: String, final:
         val w = spoken[i]
         val e0 = exp(p)!!
         val e1 = exp(p + 1)
+        val r0 = expected[p].rasm
         val slip = pronunciationSlip(soundKey(w), soundKey(e0))
         when {
+            // نفس الكلمة بالرسم العثماني (الصلوة = الصلاة)
+            r0.isNotEmpty() && r0 != e0 && w == r0 -> { p++; i++ }
             // الكلمة صح بس حرف منها انقال بمخرج ثاني (أعوز بدل أعوذ): غلط نطق
             slip != null && !final && i > spoken.size - 3 -> return TasmeeResult(p, null, null)
             slip != null -> return TasmeeResult(p, p, "${raw.getOrNull(i) ?: w} ($slip)")
@@ -414,3 +418,46 @@ fun arabicDigits(n: Int): String {
     val d = "٠١٢٣٤٥٦٧٨٩"
     return n.toString().map { d[it - '0'] }.joinToString("")
 }
+
+// أسماء السور بالتشكيل، عشان محرك النطق يقولها صح (مثل الهُمَزَة بضم الهاء)
+val surahNameVowelled: Map<Int, String> = mapOf(
+    78 to "النَّبَأ",
+    79 to "النَّازِعَات",
+    80 to "عَبَسَ",
+    81 to "التَّكْوِير",
+    82 to "الانْفِطَار",
+    83 to "المُطَفِّفِين",
+    84 to "الانْشِقَاق",
+    85 to "البُرُوج",
+    86 to "الطَّارِق",
+    87 to "الأَعْلَى",
+    88 to "الغَاشِيَة",
+    89 to "الفَجْر",
+    90 to "البَلَد",
+    91 to "الشَّمْس",
+    92 to "اللَّيْل",
+    93 to "الضُّحَى",
+    94 to "الشَّرْح",
+    95 to "التِّين",
+    96 to "العَلَق",
+    97 to "القَدْر",
+    98 to "البَيِّنَة",
+    99 to "الزَّلْزَلَة",
+    100 to "العَادِيَات",
+    101 to "القَارِعَة",
+    102 to "التَّكَاثُر",
+    103 to "العَصْر",
+    104 to "الهُمَزَة",
+    105 to "الفِيل",
+    106 to "قُرَيْش",
+    107 to "المَاعُون",
+    108 to "الكَوْثَر",
+    109 to "الكَافِرُون",
+    110 to "النَّصْر",
+    111 to "المَسَد",
+    112 to "الإِخْلَاص",
+    113 to "الفَلَق",
+    114 to "النَّاس"
+)
+
+fun announceText(s: Surah) = "سُورَةُ " + (surahNameVowelled[s.number] ?: s.name)
