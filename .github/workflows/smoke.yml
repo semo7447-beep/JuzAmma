@@ -28,7 +28,7 @@ jobs:
           gradle-version: '8.9'
 
       - name: Build
-        run: gradle assembleDebug
+        run: gradle assembleDebug -Pemulator
 
       - name: Enable KVM
         run: |
@@ -42,7 +42,7 @@ jobs:
           curl -fsSL -o a1.mp3 https://everyayah.com/data/Husary_128kbps/114001.mp3 || true
           curl -fsSL -o a2.mp3 https://everyayah.com/data/Husary_128kbps/114002.mp3 || true
           ffmpeg -y -i "concat:a1.mp3|a2.mp3" -ar 16000 -ac 1 -c:a pcm_s16le asr-test.wav || true
-          ls -la asr-test.wav || true
+          ls -la a1.mp3 a2.mp3 asr-test.wav > prep.txt 2>&1 || true
 
       - name: Run on emulator
         uses: reactivecircus/android-emulator-runner@v2
@@ -54,8 +54,9 @@ jobs:
           script: |
             adb install -r app/build/outputs/apk/debug/app-debug.apk
             adb shell pm grant com.waseem.juzamma android.permission.RECORD_AUDIO || true
-            adb shell mkdir -p /sdcard/Android/data/com.waseem.juzamma/files || true
-            adb push asr-test.wav /sdcard/Android/data/com.waseem.juzamma/files/asr-test.wav || true
+            adb push asr-test.wav /data/local/tmp/asr-test.wav || true
+            adb shell "run-as com.waseem.juzamma sh -c 'mkdir -p files && cp /data/local/tmp/asr-test.wav files/'" || true
+            adb shell "run-as com.waseem.juzamma ls -la files" > prep-app.txt 2>&1 || true
             adb logcat -c
             adb shell am start -n com.waseem.juzamma/.MainActivity
             sleep 25
@@ -79,6 +80,7 @@ jobs:
         run: |
           grep -E "AndroidRuntime|FATAL|Exception|juzamma|QuranAsr|Caused by|\bat " logcat-all.txt > crash.txt || echo "no errors" > crash.txt
           cat pid.txt >> crash.txt || true
+          cat prep.txt prep-app.txt >> crash.txt || true
 
       - name: Publish results
         if: always()

@@ -15,9 +15,15 @@ android {
         versionCode = 33
         versionName = "5.0"
         // نموذج القرآن يشتغل على الجوالات (arm) والمحاكي (x86_64)
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
+        // فحص المحاكي يحتاج x86_64، والجوالات تحتاج arm بس (عشان حجم التطبيق)
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+            if (project.hasProperty("emulator")) abiFilters += "x86_64"
+        }
     }
     androidResources { noCompress += listOf("onnx") }
+    // نضغط مكتبات النموذج داخل الملف عشان يصغر حجم التطبيق
+    packaging { jniLibs { useLegacyPackaging = true } }
 
     // مفتاح توقيع ثابت عشان التحديثات تنزل فوق النسخة القديمة
     signingConfigs {

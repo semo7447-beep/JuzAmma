@@ -51,7 +51,7 @@ class QuranAsr private constructor(
                     instance = asr
                     Log.w("QuranAsr", "ready")
                     // فحص: إذا فيه ملف صوت تجريبي (نحطه في فحص المحاكي) نحلله ونكتب النتيجة
-                    val test = java.io.File(app.getExternalFilesDir(null), "asr-test.wav")
+                    val test = java.io.File(app.filesDir, "asr-test.wav")
                     if (test.exists()) {
                         val b = test.readBytes()
                         val n = (b.size - 44) / 2
