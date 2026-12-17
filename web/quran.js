@@ -79,24 +79,25 @@ function similar(a, b) {
 const closeMatch = (a, b) => a === b || (a && b && distance(a, b) <= 1);
 
 // نقارن اللي قاله المستخدم بالكلمات المتوقعة. ما نتخطى أي كلمة.
+// التسميع مثل أول نسخة: مطابقة متسامحة، وإذا الجهاز ما سمع كلمة وحدة نكمل
+function recSimilar(a, b) {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const d = distance(a, b), len = Math.max(a.length, b.length);
+  return len <= 3 ? d <= 1 : d <= Math.floor(len * 0.4);
+}
 function alignRecitation(expected, start, spokenRaw, final) {
-  const rawWords = spokenRaw.split(/\s+/);
-  const spoken = rawWords.map(quranKey).filter(Boolean);
+  const rawWords = spokenRaw.trim().split(/\s+/).filter(x => quranKey(x));
+  const spoken = rawWords.map(quranKey);
   const limit = final ? spoken.length : spoken.length - 1;
   let p = start, i = 0;
   while (i < limit && p < expected.length) {
     const w = spoken[i], e0 = expected[p].key, e1 = expected[p + 1]?.key;
-    if (similar(w, e0)) { p++; i++; }
-    else if (i + 1 < spoken.length && closeMatch(w + spoken[i + 1], e0)) { p++; i += 2; }
-    else if (e1 && closeMatch(w, e0 + e1)) { p += 2; i++; }
-    // أول الجلسة: الجهاز قص أول حرف أو حرفين من الكلمة
-    else if (i === 0 && w.length < e0.length && e0.length - w.length <= 2 && e0.endsWith(w)) { p++; i++; }
-    // أول الجلسة: آخر كلمة من اللي قبل انسمعت مرة ثانية
-    else if (i === 0 && p > 0 && similar(w, expected[p - 1].key)) i++;
-    // النتيجة المؤقتة تتغير كثير: ما نحكم بغلط إلا إذا الجهاز كمّل بعدها كلمتين
-    else if (!final && i > spoken.length - 3) return { matched: p, errorAt: null, wrong: null };
-    else return { matched: p, errorAt: p, wrong: rawWords.filter(x => quranKey(x))[i] || w,
-      cutStart: i === 0 && !!e1 && similar(w, e1) };
+    if (recSimilar(w, e0)) { p++; i++; }
+    else if (i + 1 < spoken.length && recSimilar(w + spoken[i + 1], e0)) { p++; i += 2; }
+    else if (e1 && recSimilar(w, e0 + e1)) { p += 2; i++; }
+    else if (e1 && recSimilar(w, e1)) { p += 2; i++; } // الجهاز ما سمع كلمة
+    else return { matched: p, errorAt: p, wrong: rawWords[i] || w };
   }
   return { matched: p, errorAt: null, wrong: null };
 }

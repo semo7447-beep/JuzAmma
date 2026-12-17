@@ -281,8 +281,16 @@ data class Mistake(val index: Int, val ayah: Int, val correct: String, val said:
 data class TasmeeResult(val matched: Int, val errorAt: Int?, val wrongWord: String?, val cutStart: Boolean = false)
 
 // نقارن اللي قاله المستخدم بالكلمات المتوقعة، من كلمة البداية
+// التسميع مثل أول نسخة: مطابقة متسامحة، وإذا الجهاز ما سمع كلمة وحدة نكمل
+private fun recSimilar(a: String, b: String): Boolean {
+    if (a == b) return true
+    if (a.isEmpty() || b.isEmpty()) return false
+    val d = distance(a, b)
+    val len = maxOf(a.length, b.length)
+    return if (len <= 3) d <= 1 else d <= (len * 0.4).toInt()
+}
+
 fun alignRecitation(expected: List<TWord>, start: Int, spokenRaw: String, final: Boolean): TasmeeResult {
-    // الكلمات كما انكتبت + مفاتيحها، بنفس الترتيب (عشان نعرض الكلمة الغلط صح)
     val raw = spokenRaw.trim().split(Regex("\\s+")).filter { quranKey(it).isNotEmpty() }
     val spoken = raw.map { quranKey(it) }
     val limit = if (final) spoken.size else spoken.size - 1 // آخر كلمة في النتيجة المؤقتة ممكن تتغير
@@ -294,18 +302,11 @@ fun alignRecitation(expected: List<TWord>, start: Int, spokenRaw: String, final:
         val e0 = exp(p)!!
         val e1 = exp(p + 1)
         when {
-            similar(w, e0) -> { p++; i++ }
-            // الجهاز أحيانًا يقسم كلمة لكلمتين أو يدمج كلمتين في وحدة: نقبلها بس إذا كانت مطابقة تقريبًا
-            i + 1 < spoken.size && closeMatch(w + spoken[i + 1], e0) -> { p++; i += 2 }
-            e1 != null && closeMatch(w, e0 + e1) -> { p += 2; i++ }
-            // أول الجلسة: الجهاز ممكن يقص أول حرف أو حرفين من الكلمة وهو يرجع يسمع
-            i == 0 && w.length < e0.length && e0.length - w.length <= 2 && e0.endsWith(w) -> { p++; i++ }
-            // أول الجلسة: آخر كلمة من اللي قبل انسمعت مرة ثانية، ما هي غلط
-            i == 0 && p > 0 && similar(w, exp(p - 1)!!) -> i++
-            // النتيجة المؤقتة تتغير كثير: ما نحكم بغلط إلا إذا الجهاز كمّل بعدها كلمتين
-            !final && i > spoken.size - 3 -> return TasmeeResult(p, null, null)
-            // ما نتخطى أي كلمة: إذا ما تطابقت فهي غلط
-            else -> return TasmeeResult(p, p, raw.getOrNull(i) ?: w, cutStart = i == 0 && e1 != null && similar(w, e1))
+            recSimilar(w, e0) -> { p++; i++ }
+            i + 1 < spoken.size && recSimilar(w + spoken[i + 1], e0) -> { p++; i += 2 }
+            e1 != null && recSimilar(w, e0 + e1) -> { p += 2; i++ }
+            e1 != null && recSimilar(w, e1) -> { p += 2; i++ } // الجهاز ما سمع كلمة
+            else -> return TasmeeResult(p, p, raw.getOrNull(i) ?: w)
         }
     }
     return TasmeeResult(p, null, null)

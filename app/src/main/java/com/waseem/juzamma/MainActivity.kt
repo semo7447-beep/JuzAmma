@@ -670,7 +670,8 @@ fun AppScreen(player: ExoPlayer) {
                     val w = tasmeeWords[r.errorAt]
                     tasmeeMistakes += Mistake(r.errorAt, w.ayah, w.display, tasmeeWrong)
                 }
-                sayCorrectWord(r.errorAt)
+                // غلط: نوقف ونوضح الصح، وتضغط تشغيل وتكمل من الكلمة نفسها (بدون صوت الشيخ)
+                pauseTasmee()
             }
             r.matched >= tasmeeWords.size -> {
                 recognizer.cancel()

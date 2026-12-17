@@ -505,7 +505,7 @@ function onTasmeeSpeech(text, final) {
       const w = S.tWords[r.errorAt];
       S.tMistakes.push({ index: r.errorAt, ayah: w.ayah, correct: w.display, said: S.tWrong });
     }
-    sayCorrectWord(r.errorAt);
+    pauseTasmee(); // غلط: نوقف ونوضح الصح، وتضغط تشغيل وتكمل (بدون صوت الشيخ)
   }
   else if (r.matched >= S.tWords.length) { try { rec.abort(); } catch (e) {} }
   recFollow();

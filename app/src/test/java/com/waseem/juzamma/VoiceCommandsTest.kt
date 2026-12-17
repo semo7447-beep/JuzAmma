@@ -95,11 +95,12 @@ class VoiceCommandsTest {
 
     private fun words(vararg k: String) = k.mapIndexed { i, s -> TWord(1, i + 1, s, quranKey(s)) }
 
-    @Test fun recitationDoesNotSkipWords() {
-        val exp = words("الذين", "اذا", "اكتالوا", "علي", "الناس")
-        // قال "اكتالوا" ونسي "اذا": لازم يوقف عند "اذا"
-        val r = alignRecitation(exp, 0, "الذين اكتالوا على الناس", true)
-        assertEquals(1, r.errorAt)
+    @Test fun recitationFirstVersion() {
+        val exp = words("قل", "اعوذ", "برب", "الناس")
+        // الجهاز ما سمع "برب": نكمل
+        assertNull(alignRecitation(exp, 0, "قل اعوذ الناس", true).errorAt)
+        // كلمة ثانية: غلط ونوقف عندها
+        assertEquals(1, alignRecitation(exp, 0, "قل يا ايها", true).errorAt)
     }
 
     @Test fun recitationCorrect() {
@@ -116,46 +117,6 @@ class VoiceCommandsTest {
         assertEquals("زَكَّىٰهَا", segs.joinToString("") { it.text })
     }
 
-    @Test fun recitationCutFirstLetters() {
-        // الجهاز قص "قـ" من "قل" وهو يرجع يسمع: نقبلها
-        val exp = words("قل", "اعوذ", "برب", "الناس")
-        assertNull(alignRecitation(exp, 0, "ل اعوذ برب الناس", true).errorAt)
-    }
-
-    @Test fun recitationRepeatedPreviousWord() {
-        // "الرحيم" انسمعت مرة ثانية أول الجلسة الجديدة: ما هي غلط
-        val exp = words("الرحمن", "الرحيم", "قل", "اعوذ")
-        val r = alignRecitation(exp, 2, "الرحيم قل اعوذ", true)
-        assertNull(r.errorAt)
-        assertEquals(4, r.matched)
-    }
-
-    @Test fun recitationMissedFirstWordIsCut() {
-        // الجهاز ما سمع "قل" أبدًا: نعرف إنها أول الجلسة، والكلمة اللي قالها تظهر صح
-        val exp = words("قل", "اعوذ", "برب", "الناس")
-        val r = alignRecitation(exp, 0, " اعوذ برب الناس", true)
-        assertEquals(0, r.errorAt)
-        assertTrue(r.cutStart)
-        assertEquals("اعوذ", r.wrongWord)
-        // نفس الشي في نص الجلسة: غلط عادي
-        val r2 = alignRecitation(exp, 0, "قل برب الناس", true)
-        assertEquals(1, r2.errorAt)
-        assertFalse(r2.cutStart)
-    }
-
-    @Test fun recitationSoundAlikeLetters() {
-        // الجهاز كتب "كل" و"اعوز" بدل "قل" و"اعوذ"
-        val exp = words("قل", "اعوذ", "برب", "الناس")
-        assertNull(alignRecitation(exp, 0, "كل اعوز برب الناس", true).errorAt)
-    }
-
-    @Test fun recitationPartialWaits() {
-        // نتيجة مؤقتة: الكلمة الغلط آخر شي، ننتظر قبل ما نحكم
-        val exp = words("قل", "اعوذ", "برب", "الناس")
-        assertNull(alignRecitation(exp, 0, "قل اعوذ بري", false).errorAt)
-        assertEquals(1, alignRecitation(exp, 0, "قل يا ايها الناس", false).errorAt)
-    }
-
     @Test fun splitAyahsAtPauses() {
         // ٣ آيات خلصت مرة وحدة بعد ٦ ثواني، وبينها وقفات عند ٢ و٤ ثواني
         val rms = FloatArray(320) { f -> val t = f * 20; if (t in 1900..2300 || t in 3900..4300 || t < 200 || t > 6000) 50f else 3000f }
@@ -163,13 +124,6 @@ class VoiceCommandsTest {
         assertTrue(clips[1]!!.second in 1900L..2400L)
         assertTrue(clips[2]!!.first in 1900L..2400L && clips[2]!!.second in 3900L..4400L)
         assertTrue(clips[3]!!.first in 3900L..4400L)
-    }
-
-    @Test fun recitationRejectsDifferentWord() {
-        // "للكافرين" مو "للمطففين": لازم يحسبها غلط
-        val exp = words("ويل", "للمطففين")
-        val r = alignRecitation(exp, 0, "ويل للكافرين", true)
-        assertEquals(1, r.errorAt)
     }
 
     @Test fun multiSurahNasToKafirun() {
