@@ -20,29 +20,18 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Fetch Quran speech model
-        run: bash scripts/fetch-asr.sh
-
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
       - name: Build
-        run: gradle assembleDebug -Pemulator
+        run: gradle assembleDebug
 
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-
-      - name: Prepare test recitation
-        run: |
-          sudo apt-get install -y ffmpeg >/dev/null 2>&1 || true
-          curl -fsSL -o a1.mp3 https://everyayah.com/data/Husary_128kbps/114001.mp3 || true
-          curl -fsSL -o a2.mp3 https://everyayah.com/data/Husary_128kbps/114002.mp3 || true
-          ffmpeg -y -i "concat:a1.mp3|a2.mp3" -ar 16000 -ac 1 -c:a pcm_s16le asr-test.wav || true
-          ls -la a1.mp3 a2.mp3 asr-test.wav > prep.txt 2>&1 || true
 
       - name: Run on emulator
         uses: reactivecircus/android-emulator-runner@v2
@@ -54,9 +43,6 @@ jobs:
           script: |
             adb install -r app/build/outputs/apk/debug/app-debug.apk
             adb shell pm grant com.waseem.juzamma android.permission.RECORD_AUDIO || true
-            adb push asr-test.wav /data/local/tmp/asr-test.wav || true
-            adb shell "run-as com.waseem.juzamma sh -c 'mkdir -p files && cp /data/local/tmp/asr-test.wav files/'" || true
-            adb shell "run-as com.waseem.juzamma ls -la files" > prep-app.txt 2>&1 || true
             adb logcat -c
             adb shell am start -n com.waseem.juzamma/.MainActivity
             sleep 25
@@ -78,9 +64,8 @@ jobs:
       - name: Extract errors
         if: always()
         run: |
-          grep -E "AndroidRuntime|FATAL|Exception|juzamma|QuranAsr|Caused by|\bat " logcat-all.txt > crash.txt || echo "no errors" > crash.txt
+          grep -E "AndroidRuntime|FATAL|Exception|juzamma|Caused by|\bat " logcat-all.txt > crash.txt || echo "no errors" > crash.txt
           cat pid.txt >> crash.txt || true
-          cat prep.txt prep-app.txt >> crash.txt || true
 
       - name: Publish results
         if: always()

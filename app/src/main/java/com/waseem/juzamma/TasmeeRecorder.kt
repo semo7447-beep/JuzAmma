@@ -24,8 +24,6 @@ class TasmeeRecorder(private val file: File) {
     }
 
     @Volatile private var running = false
-    // نموذج القرآن داخل التطبيق: نعطيه الصوت أول بأول
-    @Volatile var listener: ((ShortArray, Int) -> Unit)? = null
     // الصوت يروح للأنبوب عن طريق طابور وخيط لحاله، عشان التسجيل ما يوقف أبدًا لو خدمة التعرّف وقفت تقرأ
     @Volatile private var pipeQueue: LinkedBlockingQueue<ByteArray>? = null
     private var lastReadSide: ParcelFileDescriptor? = null
@@ -80,7 +78,6 @@ class TasmeeRecorder(private val file: File) {
                     }
                 }
                 out.write(bytes, 0, 2 * n)
-                try { listener?.invoke(buf, n) } catch (e: Exception) { }
                 val chunk = bytes.copyOf(2 * n)
                 synchronized(ring) {
                     ring.addLast(samples to chunk)

@@ -4,7 +4,6 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.os.Build
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -196,10 +195,6 @@ fun AppScreen(player: ExoPlayer) {
 
     // ===== تسجيل صوتك أثناء التسميع =====
     val recHolder = remember { arrayOfNulls<TasmeeRecorder>(1) }
-    // نموذج القرآن داخل التطبيق: يسمعك وأنت تقرأ بدون إنترنت (إذا ما اشتغل نرجع لخدمة قوقل)
-    val liveHolder = remember { arrayOfNulls<LiveListener>(1) }
-    val liveCb = remember { arrayOfNulls<(String, Boolean) -> Unit>(1) }
-    LaunchedEffect(Unit) { QuranAsr.load(context) }
     // الجلسة الحالية بدأت تلقائيًا بعد ما خلصت اللي قبلها (مو بعد غلط أو أول التسميع)
     val autoSession = remember { booleanArrayOf(false) }
     var recFileIndex by remember { mutableIntStateOf(0) }
@@ -415,17 +410,6 @@ fun AppScreen(player: ExoPlayer) {
         putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ar-SA")
         putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, "ar-SA")
         putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
-        // نقول للجهاز وش الكلمات المتوقعة الحين، عشان يميل لها وهو يسمع (أندرويد ١٣ وأحدث)
-        if (tasmeeOn && Build.VERSION.SDK_INT >= 33) {
-            val from = tasmeeErrorAt ?: tasmeeMatched
-            val next = tasmeeWords.drop(maxOf(0, from - 1)).take(25)
-            if (next.isNotEmpty()) {
-                val bias = ArrayList<String>()
-                bias += next.windowed(4, 2, partialWindows = true).map { ws -> ws.joinToString(" ") { it.key } }
-                bias += next.map { it.key }.distinct()
-                putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, bias)
-            }
-        }
         if (partial) {
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 4000L)
@@ -449,19 +433,12 @@ fun AppScreen(player: ExoPlayer) {
         }
     }
 
-    fun liveEngine(): LiveListener? {
-        liveHolder[0]?.let { return it }
-        val asr = QuranAsr.get() ?: return null
-        return LiveListener(asr) { t, f -> liveCb[0]?.invoke(t, f) }.also { liveHolder[0] = it }
-    }
-
     fun startRecorder() {
-        if (!TasmeeRecorder.supported && QuranAsr.get() == null) { recOk = false; recNote = "تسجيل صوتك يحتاج أندرويد ١٣ أو أحدث"; return }
+        if (!TasmeeRecorder.supported) { recOk = false; recNote = "تسجيل صوتك يحتاج أندرويد ١٣ أو أحدث"; return }
         stopRecorder()
         ayahDone.clear()
         recFileIndex++
         val r = TasmeeRecorder(recFile(recFileIndex))
-        r.listener = { b, n -> liveHolder[0]?.feed(b, n) }
         if (r.start()) { recHolder[0] = r; recOk = true; lastBoundaryMs = 0L }
         else { recOk = false; recNote = "تعذر تشغيل التسجيل" }
     }
@@ -471,12 +448,6 @@ fun AppScreen(player: ExoPlayer) {
     fun listenTasmee(preroll: Boolean = false) {
         if (tasmeePaused) return // موقوف مؤقتًا: ما نسمع لين تضغط متابعة
         autoSession[0] = preroll
-        val live = liveEngine()
-        if (live != null && recHolder[0] != null) {
-            live.start(keep = preroll)
-            listening = true
-            return
-        }
         val intent = listenIntent(partial = true)
         val r = recHolder[0]
         if (recOk && r != null && android.os.Build.VERSION.SDK_INT >= 33) {
@@ -527,7 +498,7 @@ fun AppScreen(player: ExoPlayer) {
 
     fun sayCorrectWord(i: Int) {
         val w = tasmeeWords.getOrNull(i) ?: return
-        recognizer.cancel(); liveHolder[0]?.pause()
+        recognizer.cancel()
         listening = false
         speakingWord = true
         pendingWordUrls.clear()
@@ -545,7 +516,7 @@ fun AppScreen(player: ExoPlayer) {
 
     fun startTasmee(f: Int = from, t: Int = to) {
         if (ayat.isEmpty()) return
-        recognizer.cancel(); liveHolder[0]?.pause()
+        recognizer.cancel()
         wordPlayer.stop()
         speakingWord = false
         stopPlaying()
@@ -579,7 +550,7 @@ fun AppScreen(player: ExoPlayer) {
 
     fun endTasmee() {
         stopRecorder()
-        recognizer.cancel(); liveHolder[0]?.pause()
+        recognizer.cancel()
         wordPlayer.stop()
         speakingWord = false
         listening = false
@@ -590,7 +561,7 @@ fun AppScreen(player: ExoPlayer) {
     fun pauseTasmee() {
         tasmeePaused = true
         stopRecorder() // نقفل ملف التسجيل عشان تقدر تسمعه
-        recognizer.cancel(); liveHolder[0]?.pause()
+        recognizer.cancel()
         wordPlayer.stop()
         speakingWord = false
         listening = false
@@ -641,7 +612,7 @@ fun AppScreen(player: ExoPlayer) {
     // رجوع: لبداية الآية الحالية، وإذا كنت في أولها فللآية اللي قبلها
     fun backTasmee() {
         if (tasmeeWords.isEmpty()) return
-        recognizer.cancel(); liveHolder[0]?.pause()
+        recognizer.cancel()
         wordPlayer.stop()
         speakingWord = false
         val pos = (tasmeeErrorAt ?: tasmeeMatched).coerceAtMost(tasmeeWords.size - 1)
@@ -702,7 +673,7 @@ fun AppScreen(player: ExoPlayer) {
                 sayCorrectWord(r.errorAt)
             }
             r.matched >= tasmeeWords.size -> {
-                recognizer.cancel(); liveHolder[0]?.pause()
+                recognizer.cancel()
                 listening = false
             }
             final -> {
@@ -711,8 +682,6 @@ fun AppScreen(player: ExoPlayer) {
             }
         }
     }
-    liveCb[0] = { t, f -> onTasmeeSpeech(t, f) }
-
 
     // ===== الأوامر الصوتية =====
     // جملة وحدة ممكن فيها أكثر من أمر، ننفذها كلها مع بعض
@@ -800,9 +769,7 @@ fun AppScreen(player: ExoPlayer) {
     val onFinal by rememberUpdatedState<(List<String>) -> Unit> { options ->
         if (tasmeeOn) {
             // الجهاز يعطينا كذا احتمال لكلامك: ناخذ اللي يطابق القرآن أكثر
-            // إلا إذا أول احتمال فيه غلط نطق: نحاسبك عليه
-            val first = alignRecitation(tasmeeWords, tasmeeStart, options.first(), true)
-            val best = if (first.wrongWord?.contains("نطقتها") == true) options.first() else options.maxByOrNull { o ->
+            val best = options.maxByOrNull { o ->
                 val r = alignRecitation(tasmeeWords, tasmeeStart, o, true)
                 r.matched * 2 + if (r.errorAt == null) 1 else 0
             } ?: options.first()
@@ -977,7 +944,7 @@ fun AppScreen(player: ExoPlayer) {
         tjOn = false
     }
 
-    DisposableEffect(Unit) { onDispose { tjStopRecording(); stopRecorder(); liveHolder[0]?.release(); liveHolder[0] = null } }
+    DisposableEffect(Unit) { onDispose { tjStopRecording(); stopRecorder() } }
     BackHandler(enabled = tjOn) { endTajweedPractice() }
 
     fun onTasmeeClick() {
@@ -1689,19 +1656,9 @@ fun TasmeePanel(
                 contentColor = if (nowPlaying == "tjyou") Ink else PanelText
             )
         ) { Text("🎙 صوتي", fontWeight = FontWeight.Bold, maxLines = 1) }
-        Button(
-            onClick = onSheikh,
-            modifier = Modifier.weight(1f).height(44.dp),
-            shape = RoundedCornerShape(14.dp),
-            contentPadding = PaddingValues(horizontal = 4.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = if (nowPlaying == "tjsheikh") Yellow else PanelSoft,
-                contentColor = if (nowPlaying == "tjsheikh") Ink else PanelText
-            )
-        ) { Text("📖 الشيخ", fontWeight = FontWeight.Bold, maxLines = 1) }
     }
     if (recNote.isNotEmpty()) Text(recNote, color = PanelMuted, fontSize = 12.sp)
-    else if (!hasMyVoice && playAyah < 1) Text("صوتك يتسجّل وأنت تقرأ، وبعد كل آية تقدر تسمعه وتقارنه بالشيخ", color = PanelMuted, fontSize = 12.sp)
+    else if (!hasMyVoice && playAyah < 1) Text("صوتك يتسجّل وأنت تقرأ، وبعد كل آية تقدر تسمعه", color = PanelMuted, fontSize = 12.sp)
 
     LinearProgressIndicator(
         progress = { if (words.isEmpty()) 0f else matched.toFloat() / words.size },

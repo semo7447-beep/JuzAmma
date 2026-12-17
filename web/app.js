@@ -201,8 +201,7 @@ function newRec(mode) {
       let text = "", final = true;
       for (const res of e.results) {
         let best = res[0].transcript;
-        const firstSlip = (alignRecitation(S.tWords, S.tStart, (text + " " + best).trim(), true).wrong || "").includes("نطقتها");
-        if (res.isFinal && res.length > 1 && !firstSlip) {
+        if (res.isFinal && res.length > 1) {
           const score = t => { const r = alignRecitation(S.tWords, S.tStart, (text + " " + t).trim(), true); return r.matched * 2 + (r.errorAt === null ? 1 : 0); };
           for (const alt of res) if (score(alt.transcript) > score(best)) best = alt.transcript;
         }
@@ -657,10 +656,9 @@ function voiceRow() {
       <span class="v-ayah">${name}</span>
       <button class="sq soft" data-a="vNext" ${i < 0 || i >= list.length - 1 ? "disabled" : ""} aria-label="الآية التالية">›</button>
       <button class="btn v-btn ${S.nowPlaying === "me" ? "y" : ""}" data-a="vMe" ${has ? "" : "disabled"}>${S.nowPlaying === "me" ? "■ إيقاف" : "🎙 صوتي"}</button>
-      <button class="btn v-btn ${S.nowPlaying === "sheikh" ? "y" : ""}" data-a="vSheikh">${S.nowPlaying === "sheikh" ? "■ إيقاف" : "📖 الشيخ"}</button>
     </div>
     <div class="status small">${S.recNote ? esc(S.recNote) : rec ? `<span class="rec-dot"></span> يسجّل صوتك (${Rec.ayah === 0 ? "البسملة" : "آية " + arabicDigits(Rec.ayah)})`
-      : has ? "اختر الآية واسمع صوتك ثم صوت الشيخ" : "بعد ما تقرأ الآية تقدر تسمع صوتك وتقارنه بالشيخ"}</div>`;
+      : has ? "اختر الآية واسمع صوتك" : "بعد ما تقرأ الآية تقدر تسمع صوتك"}</div>`;
 }
 
 function renderPanel() {
