@@ -498,6 +498,25 @@ function backTasmee() {
 function onTasmeeSpeech(text, final) {
   if (!S.tOn || S.tSpeaking || S.tPaused) return;
   S.tSpoken = text; S.tRetries = 0;
+  // بعد الغلط: تعيد من الكلمة اللي قبل أو من أول الآية، ونكمل معك بدون ما تضغط شي
+  if (S.tErr !== null) {
+    const err = S.tErr;
+    const ayahStart = S.tWords.findIndex(w => w.ayah === S.tWords[err].ayah);
+    const prevAyah = S.tWords[ayahStart - 1]?.ayah;
+    const prevStart = prevAyah === undefined ? ayahStart : S.tWords.findIndex(w => w.ayah === prevAyah);
+    const lo = Math.max(0, Math.min(prevStart, err - 12));
+    let best = null, bestStart = err;
+    for (let s0 = err; s0 >= lo; s0--) {
+      const rr = alignRecitation(S.tWords, s0, text, final);
+      if (!best || rr.matched > best.matched) { best = rr; bestStart = s0; }
+    }
+    if (best && best.matched > err) { S.tErr = null; S.tWrong = ""; S.tStart = bestStart; }
+    else {
+      // لسا ما وصلت للكلمة الصحيحة: نخلي الغلط ظاهر ونرجع نسمع
+      if (final) { S.tStart = err; try { rec && rec.abort(); } catch (e) {} }
+      render(true); return;
+    }
+  }
   let r = alignRecitation(S.tWords, S.tStart, text, final);
   // بدأ بالآية الأولى بدون البسملة: نقبلها
   if (r.errorAt === 0 && S.tStart === 0 && S.tWords[0]?.ayah === 0) {
@@ -520,7 +539,9 @@ function onTasmeeSpeech(text, final) {
       const w = S.tWords[r.errorAt];
       S.tMistakes.push({ index: r.errorAt, ayah: w.ayah, correct: w.display, said: S.tWrong, surah: S.tTotal > 1 ? S.surah.name : "" });
     }
-    pauseTasmee(); // غلط: نوقف ونوضح الصح، وتضغط تشغيل وتكمل (بدون صوت الشيخ)
+    // غلط: نوضح الصح ونرجع نسمع على طول؛ تعيد من قبلها وتكمل بدون ما تضغط تشغيل
+    S.tStart = r.errorAt;
+    try { rec && rec.abort(); } catch (e) {}
   }
   else if (r.matched >= S.tWords.length) {
     try { rec.abort(); } catch (e) {}
@@ -690,7 +711,7 @@ function renderPanel() {
     const done = S.tErr === null && S.tWords.length && S.tMatched >= S.tWords.length;
     const pct = S.tWords.length ? S.tMatched / S.tWords.length * 100 : 0;
     let msg;
-    if (S.tErr !== null) msg = `<div class="err">${S.tSpeaking ? "غلط، اسمع الكلمة الصحيحة…" : "أعد الكلمة الصحيحة وكمّل"}</div>
+    if (S.tErr !== null) msg = `<div class="err">${S.tSpeaking ? "غلط، اسمع الكلمة الصحيحة…" : "أعد من الكلمة اللي قبلها أو من أول الآية وكمّل… أسمعك"}</div>
       ${S.tWrong ? `<div>قلت: ${esc(S.tWrong)}</div>` : ""}<div class="right">الصحيح: ${esc(S.tWords[S.tErr].display)}</div>`;
     else if (done) msg = S.tMistakes.length
       ? `<div style="color:var(--yellow);font-weight:700">خلّصت المقطع، وعدد أخطائك ${arabicDigits(S.tMistakes.length)}</div>`

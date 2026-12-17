@@ -673,6 +673,28 @@ fun AppScreen(player: ExoPlayer) {
         if (!tasmeeOn || speakingWord) return
         tasmeeSpoken = text
         tasmeeRetries = 0
+        // بعد الغلط: تعيد من الكلمة اللي قبل أو من أول الآية، ونكمل معك بدون ما تضغط شي
+        tasmeeErrorAt?.let { err ->
+            val ayahStart = tasmeeWords.indexOfFirst { it.ayah == tasmeeWords[err].ayah }
+            val prevAyah = tasmeeWords.getOrNull(ayahStart - 1)?.ayah
+            val prevStart = if (prevAyah == null) ayahStart else tasmeeWords.indexOfFirst { it.ayah == prevAyah }
+            val lo = maxOf(0, minOf(prevStart, err - 12))
+            var best: TasmeeResult? = null
+            var bestStart = err
+            for (s0 in err downTo lo) {
+                val rr = alignRecitation(tasmeeWords, s0, text, final)
+                if (best == null || rr.matched > best.matched) { best = rr; bestStart = s0 }
+            }
+            if (best != null && best.matched > err) {
+                tasmeeErrorAt = null
+                tasmeeWrong = ""
+                tasmeeStart = bestStart
+            } else {
+                // لسا ما وصلت للكلمة الصحيحة: نخلي الغلط ظاهر ونكمل نسمع
+                if (final) { tasmeeStart = err; listenTasmee() }
+                return
+            }
+        }
         var r = alignRecitation(tasmeeWords, tasmeeStart, text, final)
         // إذا بدأ بالآية الأولى مباشرة بدون البسملة، نقبلها ونكمل
         if (r.errorAt == 0 && tasmeeStart == 0 && tasmeeWords.firstOrNull()?.ayah == 0) {
@@ -710,8 +732,14 @@ fun AppScreen(player: ExoPlayer) {
                     val w = tasmeeWords[r.errorAt]
                     tasmeeMistakes += Mistake(r.errorAt, w.ayah, w.display, tasmeeWrong, if (tasmeeTotal > 1) surah.name else "")
                 }
-                // غلط: نوقف ونوضح الصح، وتضغط تشغيل وتكمل من الكلمة نفسها (بدون صوت الشيخ)
-                pauseTasmee()
+                // غلط: نوضح الصح ونرجع نسمع على طول؛ تعيد من قبلها وتكمل بدون ما تضغط تشغيل
+                recognizer.cancel()
+                listening = false
+                tasmeeStart = r.errorAt
+                scope.launch {
+                    delay(300)
+                    if (tasmeeOn && !tasmeePaused && tasmeeErrorAt != null) listenTasmee()
+                }
             }
             r.matched >= tasmeeWords.size -> {
                 recognizer.cancel()
@@ -842,7 +870,8 @@ fun AppScreen(player: ExoPlayer) {
             // الجوال يتكلم الحين، ما نسوي شي
         } else if (tasmeeOn && tasmeeMatched < tasmeeWords.size) {
             // في التسميع: إذا سكت شوي نرجع نسمع تلقائيًا
-            if ((code == SpeechRecognizer.ERROR_NO_MATCH || code == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) &&
+            if ((code == SpeechRecognizer.ERROR_NO_MATCH || code == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
+                    code == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || code == SpeechRecognizer.ERROR_CLIENT) &&
                 tasmeeRetries < 8 && !tasmeePaused
             ) {
                 tasmeeRetries++
@@ -1694,7 +1723,7 @@ fun TasmeePanel(
     when {
         errorAt != null -> {
             Text(
-                if (speaking) "غلط، اسمع الكلمة الصحيحة…" else "أعد الكلمة الصحيحة وكمّل",
+                if (speaking) "غلط، اسمع الكلمة الصحيحة…" else "أعد من الكلمة اللي قبلها أو من أول الآية وكمّل… أسمعك",
                 color = Color(0xFFFF8A80), fontWeight = FontWeight.Bold, fontSize = 15.sp
             )
             if (wrong.isNotEmpty()) Text("قلت: $wrong", color = PanelText, fontSize = 14.sp)
