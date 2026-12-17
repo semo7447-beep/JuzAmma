@@ -275,7 +275,7 @@ fun closeMatch(a: String, b: String): Boolean = a == b || (a.isNotEmpty() && b.i
 data class TWord(val ayah: Int, val word: Int, val display: String, val key: String)
 
 // غلط في التسميع: رقم الكلمة، الآية، الكلمة الصحيحة، واللي قاله المستخدم
-data class Mistake(val index: Int, val ayah: Int, val correct: String, val said: String)
+data class Mistake(val index: Int, val ayah: Int, val correct: String, val said: String, val surah: String = "")
 
 // cutStart = أول كلمة في الجلسة هي الكلمة اللي بعد المتوقعة: غالبًا الجهاز ما لحق يسمع أول كلمة
 data class TasmeeResult(val matched: Int, val errorAt: Int?, val wrongWord: String?, val cutStart: Boolean = false)

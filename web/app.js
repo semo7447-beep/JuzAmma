@@ -29,6 +29,8 @@ audio.preload = "auto";
 let playlist = [], plIndex = 0;
 
 function stopPlaying() {
+  clearTimeout(sayTimer); sayTimer = null;
+  playlist = [];
   try { speechSynthesis.cancel(); } catch (e) {}
   audio.pause(); audio.removeAttribute("src"); audio.load();
   playlist = []; plIndex = 0; S.playing = false; S.current = -1; S.playingKey = "";
@@ -257,7 +259,7 @@ function applyCommand(c) {
   if (c.tajweed != null) setTajweed(c.tajweed);
   if (c.zoom) setZoom(S.zoom + c.zoom * 0.15);
 
-  if (c.tasmee) { if (!surahChanged) startTasmee(); }
+  if (c.tasmee) { if (!surahChanged) startTasmeeAuto(); }
   else if (c.pause) audio.pause();
   else if (c.play || surahChanged || recChanged || (rangeChanged && !c.addAyah) || c.loop === true) startPlaying();
   else if (c.addAyah && S.playingKey) {
@@ -427,10 +429,25 @@ function listenTasmee(auto = false) {
   try { r.start(); } catch (e) {}
   recFollow();
 }
-function startTasmee() {
+// زر التسميع: سورة وحدة، أو عدة سور إذا اخترت «عدة سور» (نفس تحديد القراءة)
+function startTasmeeAuto() {
+  stopPlaying();
+  if (!S.multiOn) { S.tQueue = []; S.tTotal = 1; S.tTitle = ""; startTasmee(); return; }
+  const order = multiOrder(S.mFrom, S.mTo).map(s => [s, ...multiRangeFor(s, S.mFrom, S.mFromAyah, S.mTo, S.mToAyah)]);
+  S.tTotal = order.length; S.tQueue = order.slice(1);
+  startTasmeeSegment(...order[0], 1, false);
+}
+function startTasmeeSegment(s, f, t, idx, keepLog) {
+  if (s.number !== S.surah.number) { S.surah = s; S.taj = null; if (S.tajweed) loadTaj(); lastTarget = null; }
+  S.from = f; S.to = t;
+  S.tTitle = `سورة ${s.name} (${arabicDigits(idx)} من ${arabicDigits(S.tTotal)}) · آية ${arabicDigits(f)} إلى ${arabicDigits(t)}`;
+  startTasmee(keepLog);
+}
+function startTasmee(keepLog) {
   const ayat = AYAT[S.surah.number];
   if (!ayat) return;
   stopPlaying();
+  const prevMistakes = keepLog === true ? S.tMistakes : [];
   const words = [];
   if (S.from === 1) BASMALA.split(" ").forEach((w, i) =>
     words.push({ ayah: 0, word: i + 1, display: w, key: quranKey(["بسم", "الله", "الرحمن", "الرحيم"][i]) }));
@@ -440,13 +457,14 @@ function startTasmee() {
   Rec.takes = {};
   stopClip();
   Object.assign(S, { tOn: true, tWords: words, tMatched: 0, tStart: 0, tErr: null, tWrong: "", tSpoken: "",
-    tPaused: false, tSpeaking: false, tRetries: 0, tMistakes: [], clips: {}, playAyah: words[0]?.ayah ?? 0, recNote: "" });
+    tPaused: false, tSpeaking: false, tRetries: 0, tMistakes: prevMistakes, clips: {}, playAyah: words[0]?.ayah ?? 0, recNote: "" });
   if (!SR) S.tSpoken = "المتصفح ما يدعم التعرّف على الصوت. في الآيفون استخدم سفاري وفعّل الإملاء من الإعدادات";
   render(); scrollTop();
   if (!recSupported()) S.recNote = "المتصفح ما يدعم تسجيل صوتك، التسميع شغّال بدون تسجيل";
   listenTasmee(); // مثل أول نسخة: بدون تسجيل صوت
 }
 function endTasmee(silent) {
+  S.tQueue = [];
   if (S.tOn) recRelease();
   stopClip();
   S.tOn = false; S.tSpeaking = false; S.tPaused = false;
@@ -500,11 +518,19 @@ function onTasmeeSpeech(text, final) {
     // نسجل الغلط مرة وحدة لكل كلمة
     if (S.tMistakes.at(-1)?.index !== r.errorAt) {
       const w = S.tWords[r.errorAt];
-      S.tMistakes.push({ index: r.errorAt, ayah: w.ayah, correct: w.display, said: S.tWrong });
+      S.tMistakes.push({ index: r.errorAt, ayah: w.ayah, correct: w.display, said: S.tWrong, surah: S.tTotal > 1 ? S.surah.name : "" });
     }
     pauseTasmee(); // غلط: نوقف ونوضح الصح، وتضغط تشغيل وتكمل (بدون صوت الشيخ)
   }
-  else if (r.matched >= S.tWords.length) { try { rec.abort(); } catch (e) {} }
+  else if (r.matched >= S.tWords.length) {
+    try { rec.abort(); } catch (e) {}
+    // خلصت السورة: ننتقل للسورة الجاية
+    if (S.tQueue && S.tQueue.length) {
+      const [ns, nf, nt] = S.tQueue[0], idx = S.tTotal - S.tQueue.length + 1;
+      S.tQueue = S.tQueue.slice(1);
+      setTimeout(() => { if (S.tOn) { startTasmeeSegment(ns, nf, nt, idx, true); scrollTop(); } }, 900);
+    }
+  }
   recFollow();
   render(true);
 }
@@ -673,10 +699,10 @@ function renderPanel() {
     const spoken = S.tSpoken && S.tErr === null && !done ? `<div class="status">${S.tSpoken.startsWith("المتصفح") || S.tSpoken.startsWith("اسمح") || S.tSpoken.startsWith("توقف") ? esc(S.tSpoken) : "سمعت: " + esc(S.tSpoken)}</div>` : "";
     const running = !S.tPaused && (S.listening || S.tSpeaking);
     const mistakes = `<div style="font-weight:800;color:${S.tMistakes.length ? "#FF8A80" : "var(--hl)"}">الأخطاء: ${arabicDigits(S.tMistakes.length)}</div>` +
-      S.tMistakes.map((m, i) => `<div class="status">${arabicDigits(i + 1)}. ${m.ayah === 0 ? "البسملة" : "آية " + arabicDigits(m.ayah)}:
+      S.tMistakes.map((m, i) => `<div class="status">${arabicDigits(i + 1)}. ${m.surah ? esc(m.surah) + " " : ""}${m.ayah === 0 ? "البسملة" : "آية " + arabicDigits(m.ayah)}:
         ${m.said ? `قلت <span style="color:#FF8A80">«${esc(m.said)}»</span> ← ` : ""}الصحيح <span class="right" style="font-size:18px">${esc(m.correct)}</span></div>`).join("");
     P.innerHTML = `<div class="t-title"><button class="btn" data-a="tEnd" style="padding:0 12px">→ رجوع للقائمة</button>
-        <b>تسميع من آية ${arabicDigits(S.from)} إلى ${arabicDigits(S.to)}</b></div>
+        <b>${S.tTitle || `تسميع من آية ${arabicDigits(S.from)} إلى ${arabicDigits(S.to)}`}</b></div>
       <div class="progress"><div style="width:${pct}%"></div></div>${msg}${spoken}
       <div class="controls">
         ${done ? "" : `<div class="cap"><button class="circle play" data-a="${running ? "tPause" : "tCont"}">${running ? "❚❚" : "▶"}</button><span>${running ? "إيقاف مؤقت" : "تشغيل"}</span></div>`}
@@ -728,6 +754,7 @@ function multiFields() {
       <label>إلى سورة<select id="mToIn">${opts(S.mTo)}</select></label>
       <label>آية<input id="mToAyahIn" inputmode="numeric" value="${S.mToAyah}"></label>
     </div>
+    <div class="msum">${S.mFrom === S.mTo ? "سورة " + S.mFrom.name : `من سورة ${S.mFrom.name} إلى سورة ${S.mTo.name}`}</div>
     <div class="btns">
       <button class="btn" data-a="juz">الجزء كامل</button>
       <button class="btn" data-a="flip">عكس الترتيب</button>
@@ -796,7 +823,7 @@ $("panel").addEventListener("click", e => {
     case "tPause": pauseTasmee(); return;
     case "tCont": continueTasmee(); return;
     case "tBack": backTasmee(); return;
-    case "tRestart": startTasmee(); return;
+    case "tRestart": S.tTotal > 1 ? startTasmeeAuto() : startTasmee(); return;
     case "vPrev": stepPlayAyah(-1); return;
     case "vNext": stepPlayAyah(1); return;
     case "vMe": playClip("me"); return;
@@ -830,7 +857,7 @@ $("panel").addEventListener("change", e => {
 $("zoomIn").onclick = () => setZoom(S.zoom + 0.15);
 $("zoomOut").onclick = () => setZoom(S.zoom - 0.15);
 $("tajweedBtn").onclick = () => setTajweed(!S.tajweed);
-$("tasmeeBtn").onclick = () => S.tOn ? endTasmee() : startTasmee();
+$("tasmeeBtn").onclick = () => S.tOn ? endTasmee() : startTasmeeAuto();
 $("shareBtn").onclick = async () => {
   const data = { title: "جزء عم", text: "تطبيق جزء عم للحفظ والتكرار", url: location.href };
   try { if (navigator.share) await navigator.share(data); else { await navigator.clipboard.writeText(location.href); alert("انسخ الرابط: " + location.href); } } catch (e) {}

@@ -9,6 +9,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
 import android.widget.Toast
@@ -183,6 +184,10 @@ fun AppScreen(player: ExoPlayer) {
 
     // حالة التسميع
     var tasmeeOn by remember { mutableStateOf(false) }
+    // تسميع عدة سور: السور الجاية بعد الحالية (سورة، من آية، إلى آية)
+    var tasmeeQueue by remember { mutableStateOf<List<Triple<Surah, Int, Int>>>(emptyList()) }
+    var tasmeeTotal by remember { mutableIntStateOf(1) }
+    var tasmeeTitle by remember { mutableStateOf("") }
     var tasmeeWords by remember { mutableStateOf<List<TWord>>(emptyList()) }
     var tasmeeMatched by remember { mutableIntStateOf(0) }
     var tasmeeStart by remember { mutableIntStateOf(0) }
@@ -372,6 +377,8 @@ fun AppScreen(player: ExoPlayer) {
                     for (a in f..t) items += MediaItem.Builder().setUri(ayahUrl(reciter, s.number, a)).setMediaId("${s.number}:$a").build()
                 }
             }
+            // إذا بدأ التسميع وهو يجهّز، ما نشغّل القارئ
+            if (tasmeeOn || tjOn) { preparing = false; return@launch }
             player.setMediaItems(items)
             player.repeatMode = if (loop) Player.REPEAT_MODE_ALL else Player.REPEAT_MODE_OFF
             player.prepare()
@@ -517,8 +524,11 @@ fun AppScreen(player: ExoPlayer) {
         playNextWordUrl()
     }
 
-    fun startTasmee(f: Int = from, t: Int = to) {
+    fun startTasmee(f: Int = from, t: Int = to, keepLog: Boolean = false, label: String? = null) {
         if (ayat.isEmpty()) return
+        player.pause()
+        tasmeeTitle = label ?: "تسميع من آية ${arabicDigits(f)} إلى ${arabicDigits(t)}"
+        if (label == null) { tasmeeQueue = emptyList(); tasmeeTotal = 1 }
         recognizer.cancel()
         wordPlayer.stop()
         speakingWord = false
@@ -539,7 +549,7 @@ fun AppScreen(player: ExoPlayer) {
         tasmeeSpoken = ""
         tasmeeRetries = 0
         tasmeePaused = false
-        tasmeeMistakes.clear()
+        if (!keepLog) tasmeeMistakes.clear()
         ayahClips.clear()
         playAyah = -1
         recNote = ""
@@ -551,7 +561,34 @@ fun AppScreen(player: ExoPlayer) {
         listenTasmee()
     }
 
+    // سورة من سور التسميع: نفتح صفحتها ونبدأ
+    fun startTasmeeSegment(s: Surah, f: Int, t: Int, index: Int, keepLog: Boolean) {
+        if (s != surah) {
+            stopPlaying()
+            surah = s
+            ayat = loadLocalSurah(context, s.number)
+            mushafLines = loadMushafLines(context, s.number)
+        }
+        fromText = f.toString(); toText = t.toString()
+        startTasmee(f, t, keepLog, "سورة ${s.name} (${arabicDigits(index)} من ${arabicDigits(tasmeeTotal)}) · آية ${arabicDigits(f)} إلى ${arabicDigits(t)}")
+    }
+
+    // زر التسميع: سورة وحدة، أو عدة سور إذا اخترت «عدة سور» (نفس تحديد القراءة)
+    fun startTasmeeAuto() {
+        stopPlaying()
+        if (!multiOn) { startTasmee(); return }
+        val order = multiOrder(mFromSurah, mToSurah).map { s ->
+            val (f, t) = multiRangeFor(s, mFromSurah, mFromAyah, mToSurah, mToAyah)
+            Triple(s, f, t)
+        }
+        tasmeeTotal = order.size
+        tasmeeQueue = order.drop(1)
+        val (s, f, t) = order.first()
+        startTasmeeSegment(s, f, t, 1, keepLog = false)
+    }
+
     fun endTasmee() {
+        tasmeeQueue = emptyList()
         stopRecorder()
         recognizer.cancel()
         wordPlayer.stop()
@@ -671,7 +708,7 @@ fun AppScreen(player: ExoPlayer) {
                 // نسجل الغلط مرة وحدة لكل كلمة
                 if (tasmeeMistakes.lastOrNull()?.index != r.errorAt) {
                     val w = tasmeeWords[r.errorAt]
-                    tasmeeMistakes += Mistake(r.errorAt, w.ayah, w.display, tasmeeWrong)
+                    tasmeeMistakes += Mistake(r.errorAt, w.ayah, w.display, tasmeeWrong, if (tasmeeTotal > 1) surah.name else "")
                 }
                 // غلط: نوقف ونوضح الصح، وتضغط تشغيل وتكمل من الكلمة نفسها (بدون صوت الشيخ)
                 pauseTasmee()
@@ -679,6 +716,15 @@ fun AppScreen(player: ExoPlayer) {
             r.matched >= tasmeeWords.size -> {
                 recognizer.cancel()
                 listening = false
+                // خلصت السورة: ننتقل للسورة الجاية
+                tasmeeQueue.firstOrNull()?.let { (ns, nf, nt) ->
+                    val idx = tasmeeTotal - tasmeeQueue.size + 1
+                    tasmeeQueue = tasmeeQueue.drop(1)
+                    scope.launch {
+                        delay(900)
+                        if (tasmeeOn) startTasmeeSegment(ns, nf, nt, idx, keepLog = true)
+                    }
+                }
             }
             final -> {
                 tasmeeStart = r.matched
@@ -853,7 +899,7 @@ fun AppScreen(player: ExoPlayer) {
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (!granted) lastHeard = "لازم تسمح للتطبيق باستخدام الميكروفون"
-        else if (pendingTasmee) { if (tajweed) startTjRef.value() else startTasmee() }
+        else if (pendingTasmee) { if (tajweed) startTjRef.value() else startTasmeeAuto() }
         else startListening()
         pendingTasmee = false
     }
@@ -962,7 +1008,7 @@ fun AppScreen(player: ExoPlayer) {
             }
             return
         }
-        if (hasMic()) startTasmee() else {
+        if (hasMic()) startTasmeeAuto() else {
             pendingTasmee = true
             micPermission.launch(Manifest.permission.RECORD_AUDIO)
         }
@@ -1315,6 +1361,7 @@ fun AppScreen(player: ExoPlayer) {
                     spoken = tasmeeSpoken,
                     listening = listening,
                     from = from, to = to,
+                    title = tasmeeTitle,
                     speaking = speakingWord,
                     paused = tasmeePaused,
                     mistakes = tasmeeMistakes,
@@ -1337,7 +1384,7 @@ fun AppScreen(player: ExoPlayer) {
                     onPause = { pauseTasmee() },
                     onContinue = { continueTasmee() },
                     onBack = { backTasmee() },
-                    onRestart = { startTasmee() },
+                    onRestart = { if (tasmeeTotal > 1) startTasmeeAuto() else startTasmee() },
                     onEnd = { endTasmee() }
                 )
             } else {
@@ -1380,6 +1427,12 @@ fun AppScreen(player: ExoPlayer) {
                             SurahPicker("إلى سورة", mToSurah, Modifier.weight(1.4f)) { mToSurah = it; mToAyah = it.ayahCount.toString() }
                             AyahField("آية", mToAyah, !whole, Modifier.weight(1f)) { mToAyah = it }
                         }
+                        // ملخص التحديد، وتحته زر الجزء كامل
+                        Text(
+                            if (mFromSurah == mToSurah) "سورة ${mFromSurah.name}"
+                            else "من سورة ${mFromSurah.name} إلى سورة ${mToSurah.name}",
+                            color = Yellow, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp
+                        )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             ModeTab("الجزء كامل", false, Modifier.weight(1f)) {
                                 mFromSurah = juzAmma.first(); mFromAyah = "1"
@@ -1597,6 +1650,7 @@ fun TasmeePanel(
     listening: Boolean,
     from: Int,
     to: Int,
+    title: String,
     speaking: Boolean,
     paused: Boolean,
     mistakes: List<Mistake>,
@@ -1625,7 +1679,7 @@ fun TasmeePanel(
         ) { Text("→ رجوع للقائمة", color = PanelText, fontWeight = FontWeight.Bold, fontSize = 14.sp) }
         Spacer(Modifier.width(10.dp))
         Text(
-            "تسميع من آية ${arabicDigits(from)} إلى ${arabicDigits(to)}",
+            title.ifEmpty { "تسميع من آية ${arabicDigits(from)} إلى ${arabicDigits(to)}" },
             color = Yellow, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp,
             modifier = Modifier.weight(1f)
         )
@@ -1676,7 +1730,7 @@ fun TasmeePanel(
     mistakes.forEachIndexed { i, m ->
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                "${arabicDigits(i + 1)}. ${if (m.ayah == 0) "البسملة" else "آية ${arabicDigits(m.ayah)}"}:  ",
+                "${arabicDigits(i + 1)}. ${if (m.surah.isNotEmpty()) "${m.surah} " else ""}${if (m.ayah == 0) "البسملة" else "آية ${arabicDigits(m.ayah)}"}:  ",
                 color = PanelMuted, fontSize = 13.sp
             )
             if (m.said.isNotEmpty()) {
