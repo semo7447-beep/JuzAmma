@@ -444,10 +444,7 @@ function startTasmee() {
   if (!SR) S.tSpoken = "المتصفح ما يدعم التعرّف على الصوت. في الآيفون استخدم سفاري وفعّل الإملاء من الإعدادات";
   render(); scrollTop();
   if (!recSupported()) S.recNote = "المتصفح ما يدعم تسجيل صوتك، التسميع شغّال بدون تسجيل";
-  Promise.race([recInit(), new Promise(r => setTimeout(() => r(false), 4000))]).then(ok => {
-    if (!ok && recSupported() && !S.recNote) S.recNote = "ما قدرنا نسجل صوتك، التسميع شغّال بدون تسجيل";
-    listenTasmee();
-  });
+  listenTasmee(); // مثل أول نسخة: بدون تسجيل صوت
 }
 function endTasmee(silent) {
   if (S.tOn) recRelease();
@@ -686,7 +683,7 @@ function renderPanel() {
         <button class="btn" style="flex:1" data-a="tBack">الآية السابقة</button>
         <button class="btn" style="flex:1" data-a="tRestart">من البداية</button>
       </div>
-      ${voiceRow()}${mistakes}`;
+      ${mistakes}`;
     return;
   }
   const w = whole();

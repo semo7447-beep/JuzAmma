@@ -434,6 +434,9 @@ fun AppScreen(player: ExoPlayer) {
     }
 
     fun startRecorder() {
+        // التسميع مثل أول نسخة: بدون تسجيل صوت (الميكروفون كله لخدمة التعرّف)
+        recOk = false
+        if (true) return
         if (!TasmeeRecorder.supported) { recOk = false; recNote = "تسجيل صوتك يحتاج أندرويد ١٣ أو أحدث"; return }
         stopRecorder()
         ayahDone.clear()
@@ -1627,39 +1630,6 @@ fun TasmeePanel(
             modifier = Modifier.weight(1f)
         )
     }
-    // ===== صوتي والشيخ (مكان تحديد الآيات) =====
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box(
-            Modifier.size(40.dp).clip(CircleShape).background(PanelSoft).clickable(onClick = onPrevAyah),
-            contentAlignment = Alignment.Center
-        ) { Text("›", color = PanelText, fontSize = 22.sp, fontWeight = FontWeight.Bold) }
-        Text(
-            when {
-                playAyah < 0 -> "اختر آية"
-                playAyah == 0 -> "البسملة"
-                else -> "آية ${arabicDigits(playAyah)}"
-            },
-            color = PanelText, fontWeight = FontWeight.Bold, fontSize = 15.sp,
-            modifier = Modifier.width(64.dp), textAlign = TextAlign.Center
-        )
-        Box(
-            Modifier.size(40.dp).clip(CircleShape).background(PanelSoft).clickable(onClick = onNextAyah),
-            contentAlignment = Alignment.Center
-        ) { Text("‹", color = PanelText, fontSize = 22.sp, fontWeight = FontWeight.Bold) }
-        Button(
-            onClick = onMyVoice,
-            enabled = hasMyVoice,
-            modifier = Modifier.weight(1f).height(44.dp),
-            shape = RoundedCornerShape(14.dp),
-            contentPadding = PaddingValues(horizontal = 4.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = if (nowPlaying == "tjyou") Yellow else PanelSoft,
-                contentColor = if (nowPlaying == "tjyou") Ink else PanelText
-            )
-        ) { Text("🎙 صوتي", fontWeight = FontWeight.Bold, maxLines = 1) }
-    }
-    if (recNote.isNotEmpty()) Text(recNote, color = PanelMuted, fontSize = 12.sp)
-    else if (!hasMyVoice && playAyah < 1) Text("صوتك يتسجّل وأنت تقرأ، وبعد كل آية تقدر تسمعه", color = PanelMuted, fontSize = 12.sp)
 
     LinearProgressIndicator(
         progress = { if (words.isEmpty()) 0f else matched.toFloat() / words.size },
