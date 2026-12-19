@@ -2096,14 +2096,14 @@ fun MiniPlayer(
                     color = PanelMuted, fontSize = 12.sp, maxLines = 1
                 )
             }
-            MiniBtn("⏮", onPrev)
+            MiniBtn("⏭", onPrev) // في العربي: اليمين = السابق
             Spacer(Modifier.width(6.dp))
             Box(
                 Modifier.size(46.dp).clip(CircleShape).background(Yellow).clickable(onClick = onPlayPause),
                 contentAlignment = Alignment.Center
             ) { Text(if (playing) "❚❚" else "▶", color = Ink, fontWeight = FontWeight.Black, fontSize = 18.sp) }
             Spacer(Modifier.width(6.dp))
-            MiniBtn("⏭", onNext)
+            MiniBtn("⏮", onNext)
             Spacer(Modifier.width(6.dp))
             MiniBtn("■", onStop)
         }
