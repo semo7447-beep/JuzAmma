@@ -12,8 +12,8 @@ android {
         applicationId = "com.waseem.juzamma"
         minSdk = 24
         targetSdk = 34
-        versionCode = 37
-        versionName = "5.4"
+        versionCode = 38
+        versionName = "6.0"
     }
 
     // مفتاح توقيع ثابت عشان التحديثات تنزل فوق النسخة القديمة
@@ -55,5 +55,7 @@ dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.6")
     implementation("androidx.media3:media3-exoplayer:1.4.1")
+    // التشغيل في الخلفية + الإشعار + شاشة السيارة
+    implementation("androidx.media3:media3-session:1.4.1")
     testImplementation("junit:junit:4.13.2")
 }

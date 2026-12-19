@@ -83,6 +83,7 @@ val PanelSoft = Color(0xFF3A3220)
 val PanelText = Color(0xFFFFF6D6)
 val PanelMuted = Color(0xFFCDBF95)
 val Correct = Color(0xFF1E7B34)
+val PaperSoftBtn = Color(0xFFF1E9D2)
 val Wrong = Color(0xFFC62828)
 
 // خط مصحف المدينة (مجمع الملك فهد)
@@ -92,10 +93,21 @@ val TajweedFont = FontFamily(Font(R.font.amiri_quran))
 
 class MainActivity : ComponentActivity() {
     private lateinit var player: ExoPlayer
+    private var controller: com.google.common.util.concurrent.ListenableFuture<androidx.media3.session.MediaController>? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        player = ExoPlayer.Builder(this).build()
+        player = PlayerHolder.get(this)
+        // نربط الشاشة بخدمة التشغيل في الخلفية (عشان يكمل مع قفل الشاشة ويظهر في الإشعار والسيارة)
+        controller = androidx.media3.session.MediaController.Builder(
+            this, androidx.media3.session.SessionToken(this, android.content.ComponentName(this, PlaybackService::class.java))
+        ).buildAsync()
+        // إشعار التشغيل يحتاج إذن في أندرويد ١٣ وأحدث
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 7)
+        }
         setContent {
             // بعض الجوالات مكبّرين الخط من الإعدادات، نحدّه عشان الأزرار ما تغطي الآيات
             val d = LocalDensity.current
@@ -116,7 +128,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        player.release()
+        // ما نوقف المشغّل: لو كان يقرأ يكمل في الخلفية
+        controller?.let { androidx.media3.session.MediaController.releaseFuture(it) }
         super.onDestroy()
     }
 }
@@ -145,17 +158,27 @@ fun shareApp(context: Context) {
 fun AppScreen(player: ExoPlayer) {
     val context = LocalContext.current
 
-    var surah by remember { mutableStateOf(juzAmma.first { it.number == 114 }) }
-    var reciter by remember { mutableStateOf(reciters[1]) }
+    // الإعدادات تنحفظ في الجوال
+    val prefs = remember { context.getSharedPreferences("settings", Context.MODE_PRIVATE) }
+    var startLast by remember { mutableStateOf(prefs.getBoolean("startLast", false)) }
+    var showSettings by remember { mutableStateOf(false) }
+    var sleepEnd by remember { mutableLongStateOf(0L) } // مؤقت الإيقاف
+    var surah by remember {
+        mutableStateOf(
+            (if (startLast) juzAmma.firstOrNull { it.number == prefs.getInt("lastSurah", 114) } else null)
+                ?: juzAmma.first { it.number == 114 }
+        )
+    }
+    var reciter by remember { mutableStateOf(reciters.getOrElse(prefs.getInt("reciter", 1)) { reciters[1] }) }
     var ayat by remember { mutableStateOf<List<Ayah>>(emptyList()) }
     var tajSegs by remember { mutableStateOf<List<List<Seg>>?>(null) }
     var tajError by remember { mutableStateOf(false) }
     var reloadKey by remember { mutableIntStateOf(0) }
     var panelOpen by remember { mutableStateOf(true) }
-    var fontSize by remember { mutableFloatStateOf(26f) }
+    var fontSize by remember { mutableFloatStateOf(prefs.getFloat("fontSize", 26f)) }
     var fromText by remember { mutableStateOf("1") }
     var toText by remember { mutableStateOf(surah.ayahCount.toString()) } // السورة كاملة افتراضيًا
-    var loop by remember { mutableStateOf(true) }
+    var loop by remember { mutableStateOf(prefs.getBoolean("loop", true)) }
     var tajweed by remember { mutableStateOf(false) }
     var isPlaying by remember { mutableStateOf(false) }
     var playingKey by remember { mutableStateOf("") }
@@ -169,7 +192,7 @@ fun AppScreen(player: ExoPlayer) {
     var mFromAyah by remember { mutableStateOf("1") }
     var mToSurah by remember { mutableStateOf(juzAmma.first { it.number == 109 }) } // الكافرون
     var mToAyah by remember { mutableStateOf("6") } // السورة كاملة
-    var announce by remember { mutableStateOf(true) } // يقول اسم السورة قبل ما يبدأها
+    var announce by remember { mutableStateOf(prefs.getBoolean("announce", true)) } // يقول اسم السورة قبل ما يبدأها
     var preparing by remember { mutableStateOf(false) }
 
     // ===== التسميع بالتجويد: تسجّل الآية بصوتك، وبعدها تسمع صوتك ثم صوت الشيخ =====
@@ -177,7 +200,31 @@ fun AppScreen(player: ExoPlayer) {
     var tjAyah by remember { mutableIntStateOf(1) }       // ٠ = البسملة
     var tjRecording by remember { mutableStateOf(false) }
     var tjHasRec by remember { mutableStateOf(false) }
-    var nowPlayingId by remember { mutableStateOf("") }   // "tjyou" صوتك، "tjsheikh" الشيخ
+    var nowPlayingId by remember { mutableStateOf("") }
+    LaunchedEffect(reciter, fontSize, loop, announce, surah, startLast) {
+        prefs.edit()
+            .putInt("reciter", reciters.indexOf(reciter).coerceAtLeast(0))
+            .putFloat("fontSize", fontSize)
+            .putBoolean("loop", loop)
+            .putBoolean("announce", announce)
+            .putInt("lastSurah", surah.number)
+            .putBoolean("startLast", startLast)
+            .apply()
+    }
+    // مؤقت الإيقاف: يوقف القراءة بعد الوقت اللي اخترته
+    LaunchedEffect(sleepEnd) {
+        if (sleepEnd > 0) {
+            delay(maxOf(0L, sleepEnd - System.currentTimeMillis()))
+            player.pause()
+            sleepEnd = 0L
+        }
+    }
+    // شريط التشغيل تحت: مكان القراءة وعنوانها
+    var posMs by remember { mutableLongStateOf(0L) }
+    var durMs by remember { mutableLongStateOf(0L) }
+    var nowTitle by remember { mutableStateOf("") }
+    var itemIndex by remember { mutableIntStateOf(0) }
+    var itemCount by remember { mutableIntStateOf(0) }   // "tjyou" صوتك، "tjsheikh" الشيخ
     val scope = rememberCoroutineScope()
     var listening by remember { mutableStateOf(false) }
     var lastHeard by remember { mutableStateOf("") }
@@ -289,7 +336,8 @@ fun AppScreen(player: ExoPlayer) {
     val rangeKey = "${reciter.name}|${surah.number}|$from|$to"
 
     fun ayahItem(n: Int, r: Reciter = reciter, s: Surah = surah): MediaItem =
-        MediaItem.Builder().setUri(ayahUrl(r, s.number, n)).setMediaId(n.toString()).build()
+        MediaItem.Builder().setUri(ayahUrl(r, s.number, n)).setMediaId(n.toString())
+            .quranInfo("سورة ${s.name} · آية ${arabicDigits(n)}", r.name).build()
 
     fun stopPlaying() {
         player.stop()
@@ -305,12 +353,14 @@ fun AppScreen(player: ExoPlayer) {
         playError = false
         val server = r.surahServer
         val items = if (server != null) {
-            listOf(MediaItem.Builder().setUri(surahUrl(server, s.number)).setMediaId("-1").build())
+            listOf(MediaItem.Builder().setUri(surahUrl(server, s.number)).setMediaId("-1")
+                .quranInfo("سورة ${s.name}", r.name).build())
         } else {
             val list = mutableListOf<MediaItem>()
             if (f == 1) {
                 // البسملة قبل الآية الأولى
-                list += MediaItem.Builder().setUri(ayahUrl(r, 1, 1)).setMediaId("0").build()
+                list += MediaItem.Builder().setUri(ayahUrl(r, 1, 1)).setMediaId("0")
+                    .quranInfo("سورة ${s.name} · البسملة", r.name).build()
             }
             (f..t).forEach { list += ayahItem(it, r, s) }
             list
@@ -366,15 +416,19 @@ fun AppScreen(player: ExoPlayer) {
                 val (f, t) = multiRangeFor(s, mFromSurah, mFromAyah, mToSurah, mToAyah)
                 if (announce) {
                     synthSurahName(context, tts.value, s)?.let {
-                        items += MediaItem.Builder().setUri(android.net.Uri.fromFile(it)).setMediaId("${s.number}:-2").build()
+                        items += MediaItem.Builder().setUri(android.net.Uri.fromFile(it)).setMediaId("${s.number}:-2")
+                            .quranInfo("سورة ${s.name}", reciter.name).build()
                     }
                 }
                 val server = reciter.surahServer
                 if (server != null) {
-                    items += MediaItem.Builder().setUri(surahUrl(server, s.number)).setMediaId("${s.number}:-1").build()
+                    items += MediaItem.Builder().setUri(surahUrl(server, s.number)).setMediaId("${s.number}:-1")
+                        .quranInfo("سورة ${s.name}", reciter.name).build()
                 } else {
-                    if (f == 1) items += MediaItem.Builder().setUri(ayahUrl(reciter, 1, 1)).setMediaId("${s.number}:0").build()
-                    for (a in f..t) items += MediaItem.Builder().setUri(ayahUrl(reciter, s.number, a)).setMediaId("${s.number}:$a").build()
+                    if (f == 1) items += MediaItem.Builder().setUri(ayahUrl(reciter, 1, 1)).setMediaId("${s.number}:0")
+                        .quranInfo("سورة ${s.name} · البسملة", reciter.name).build()
+                    for (a in f..t) items += MediaItem.Builder().setUri(ayahUrl(reciter, s.number, a)).setMediaId("${s.number}:$a")
+                        .quranInfo("سورة ${s.name} · آية ${arabicDigits(a)}", reciter.name).build()
                 }
             }
             // إذا بدأ التسميع وهو يجهّز، ما نشغّل القارئ
@@ -1026,6 +1080,21 @@ fun AppScreen(player: ExoPlayer) {
     DisposableEffect(Unit) { onDispose { tjStopRecording(); stopRecorder() } }
     BackHandler(enabled = tjOn) { endTajweedPractice() }
 
+    if (showSettings) {
+        SettingsDialog(
+            reciter = reciter,
+            onReciter = { if (it != reciter) { stopPlaying(); reciter = it } },
+            fontSize = fontSize,
+            onFontSize = { fontSize = it.coerceIn(16f, 60f) },
+            startLast = startLast, onStartLast = { startLast = it },
+            loop = loop, onLoop = { loop = it; player.repeatMode = if (it) Player.REPEAT_MODE_ALL else Player.REPEAT_MODE_OFF },
+            announce = announce, onAnnounce = { announce = it },
+            sleepLeftMin = if (sleepEnd > 0) ((sleepEnd - System.currentTimeMillis()) / 60000 + 1).toInt() else 0,
+            onSleep = { min -> sleepEnd = if (min <= 0) 0L else System.currentTimeMillis() + min * 60_000L },
+            onClose = { showSettings = false }
+        )
+    }
+
     fun onTasmeeClick() {
         if (tjOn) { endTajweedPractice(); return }
         if (tasmeeOn) { endTasmee(); return }
@@ -1074,6 +1143,13 @@ fun AppScreen(player: ExoPlayer) {
                     }
                 }
             }
+            Button(
+                onClick = { showSettings = true },
+                colors = ButtonDefaults.buttonColors(containerColor = PaperSoftBtn, contentColor = Ink),
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp)
+            ) { Text("⚙ الإعدادات", fontWeight = FontWeight.Bold) }
+            Spacer(Modifier.width(8.dp))
             Button(
                 onClick = { shareApp(context) },
                 colors = ButtonDefaults.buttonColors(containerColor = Yellow, contentColor = Ink),
@@ -1338,6 +1414,33 @@ fun AppScreen(player: ExoPlayer) {
                     }
                 }
             }
+        }
+
+        // شريط التشغيل: تتحكم في القراءة (السابق / تشغيل / التالي / تقديم)
+        if (playingKey.isNotEmpty() && !tasmeeOn && !tjOn) {
+            LaunchedEffect(playingKey) {
+                while (true) {
+                    posMs = player.currentPosition.coerceAtLeast(0L)
+                    durMs = player.duration.let { if (it == androidx.media3.common.C.TIME_UNSET) 0L else it }
+                    nowTitle = player.mediaMetadata.title?.toString() ?: ""
+                    itemIndex = player.currentMediaItemIndex
+                    itemCount = player.mediaItemCount
+                    delay(400)
+                }
+            }
+            MiniPlayer(
+                title = nowTitle.ifEmpty { "سورة ${surah.name}" },
+                reciter = reciter.name,
+                playing = isPlaying,
+                posMs = posMs, durMs = durMs,
+                index = itemIndex, count = itemCount,
+                sleepLeftMin = if (sleepEnd > 0) ((sleepEnd - System.currentTimeMillis()) / 60000 + 1).toInt() else 0,
+                onPrev = { if (player.hasPreviousMediaItem()) player.seekToPreviousMediaItem() else player.seekTo(0) },
+                onPlayPause = { if (player.isPlaying) player.pause() else player.play() },
+                onNext = { if (player.hasNextMediaItem()) player.seekToNextMediaItem() },
+                onSeek = { player.seekTo(it); posMs = it },
+                onStop = { stopPlaying() }
+            )
         }
 
         // لوحة التحكم: ما تاخذ أكثر من نص الشاشة، وتقدر تصغّرها
@@ -1960,4 +2063,208 @@ fun AyahField(label: String, value: String, enabled: Boolean, modifier: Modifier
             cursorColor = Yellow
         )
     )
+}
+
+fun mmss(ms: Long): String {
+    val t = (ms / 1000).coerceAtLeast(0)
+    return arabicDigits((t / 60).toInt()) + ":" + arabicDigits((t % 60).toInt()).padStart(2, '٠')
+}
+
+// شريط التشغيل تحت: السورة والآية والقارئ، وأزرار السابق والتشغيل والتالي، وشريط تقدر تسحبه
+@Composable
+fun MiniPlayer(
+    title: String, reciter: String, playing: Boolean,
+    posMs: Long, durMs: Long, index: Int, count: Int, sleepLeftMin: Int,
+    onPrev: () -> Unit, onPlayPause: () -> Unit, onNext: () -> Unit,
+    onSeek: (Long) -> Unit, onStop: () -> Unit
+) {
+    var dragging by remember { mutableStateOf<Float?>(null) }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(Panel)
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(title, color = PanelText, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, maxLines = 1)
+                Text(
+                    reciter + (if (count > 1) " · ${arabicDigits(index + 1)} من ${arabicDigits(count)}" else "") +
+                        (if (sleepLeftMin > 0) " · ⏱ ${arabicDigits(sleepLeftMin)} د" else ""),
+                    color = PanelMuted, fontSize = 12.sp, maxLines = 1
+                )
+            }
+            MiniBtn("⏮", onPrev)
+            Spacer(Modifier.width(6.dp))
+            Box(
+                Modifier.size(46.dp).clip(CircleShape).background(Yellow).clickable(onClick = onPlayPause),
+                contentAlignment = Alignment.Center
+            ) { Text(if (playing) "❚❚" else "▶", color = Ink, fontWeight = FontWeight.Black, fontSize = 18.sp) }
+            Spacer(Modifier.width(6.dp))
+            MiniBtn("⏭", onNext)
+            Spacer(Modifier.width(6.dp))
+            MiniBtn("■", onStop)
+        }
+        if (durMs > 0) {
+            val frac = dragging ?: (posMs.toFloat() / durMs).coerceIn(0f, 1f)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(mmss((frac * durMs).toLong()), color = PanelMuted, fontSize = 11.sp)
+                Slider(
+                    value = frac,
+                    onValueChange = { dragging = it },
+                    onValueChangeFinished = { dragging?.let { onSeek((it * durMs).toLong()) }; dragging = null },
+                    modifier = Modifier.weight(1f).height(28.dp).padding(horizontal = 6.dp),
+                    colors = SliderDefaults.colors(thumbColor = Yellow, activeTrackColor = Yellow, inactiveTrackColor = PanelSoft)
+                )
+                Text(mmss(durMs), color = PanelMuted, fontSize = 11.sp)
+            }
+        }
+    }
+}
+
+@Composable
+fun MiniBtn(symbol: String, onClick: () -> Unit) {
+    Box(
+        Modifier.size(40.dp).clip(CircleShape).background(PanelSoft).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) { Text(symbol, color = PanelText, fontWeight = FontWeight.Bold, fontSize = 16.sp) }
+}
+
+@Composable
+fun SettingRow(label: String, content: @Composable () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+        Text(label, color = Ink, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+        Spacer(Modifier.height(6.dp))
+        content()
+    }
+}
+
+@Composable
+fun SetChip(label: String, on: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (on) Yellow else PaperSoftBtn)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 9.dp)
+    ) { Text(label, color = Ink, fontWeight = if (on) FontWeight.ExtraBold else FontWeight.Medium, fontSize = 14.sp) }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SettingsDialog(
+    reciter: Reciter, onReciter: (Reciter) -> Unit,
+    fontSize: Float, onFontSize: (Float) -> Unit,
+    startLast: Boolean, onStartLast: (Boolean) -> Unit,
+    loop: Boolean, onLoop: (Boolean) -> Unit,
+    announce: Boolean, onAnnounce: (Boolean) -> Unit,
+    sleepLeftMin: Int, onSleep: (Int) -> Unit,
+    onClose: () -> Unit
+) {
+    val context = LocalContext.current
+    val pm = context.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+    var batteryOk by remember { mutableStateOf(pm.isIgnoringBatteryOptimizations(context.packageName)) }
+    val batteryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        batteryOk = pm.isIgnoringBatteryOptimizations(context.packageName)
+    }
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onClose,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+            Column(
+                Modifier
+                    .fillMaxWidth(0.94f)
+                    .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.88f).dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(Paper)
+                    .verticalScroll(rememberScrollState())
+                    .padding(18.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("الإعدادات", fontSize = 22.sp, fontWeight = FontWeight.Black, color = Ink, modifier = Modifier.weight(1f))
+                    SetChip("تم", true, onClose)
+                }
+                Spacer(Modifier.height(8.dp))
+
+                SettingRow("القارئ") {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        reciters.forEach { r -> SetChip(r.name, r == reciter) { onReciter(r) } }
+                    }
+                }
+                SettingRow("حجم الخط") {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        SetChip("−", false) { onFontSize(fontSize - 2f) }
+                        Text(
+                            "${arabicDigits((fontSize / 26f * 100).toInt())}٪",
+                            modifier = Modifier.padding(horizontal = 16.dp), fontWeight = FontWeight.Bold, color = Ink
+                        )
+                        SetChip("+", false) { onFontSize(fontSize + 2f) }
+                        Spacer(Modifier.width(12.dp))
+                        SetChip("الأصلي", false) { onFontSize(26f) }
+                    }
+                }
+                SettingRow("لما تفتح التطبيق") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SetChip("سورة الناس", !startLast) { onStartLast(false) }
+                        SetChip("آخر سورة فتحتها", startLast) { onStartLast(true) }
+                    }
+                }
+                SettingRow("التكرار") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SetChip("يكرر لين أوقفه", loop) { onLoop(true) }
+                        SetChip("مرة وحدة", !loop) { onLoop(false) }
+                    }
+                }
+                SettingRow("اسم السورة قبل كل سورة (عدة سور)") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SetChip("ينطقه", announce) { onAnnounce(true) }
+                        SetChip("بدون", !announce) { onAnnounce(false) }
+                    }
+                }
+                SettingRow("مؤقت الإيقاف" + if (sleepLeftMin > 0) " · باقي ${arabicDigits(sleepLeftMin)} دقيقة" else "") {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SetChip("بدون", sleepLeftMin == 0) { onSleep(0) }
+                        listOf(15, 30, 45, 60, 90).forEach { m -> SetChip("${arabicDigits(m)} د", false) { onSleep(m) } }
+                    }
+                }
+                SettingRow("التشغيل مع قفل الشاشة") {
+                    Text(
+                        if (batteryOk) "✓ التطبيق مسموح له يشتغل في الخلفية"
+                        else "بعض الجوالات توقف التطبيقات لتوفير البطارية. اسمح له عشان ما يوقف وأنت قافل الشاشة أو في السيارة",
+                        color = if (batteryOk) Correct else Muted, fontSize = 13.sp
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (!batteryOk) SetChip("السماح بالتشغيل في الخلفية", true) {
+                            try {
+                                batteryLauncher.launch(
+                                    Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                                        .setData(android.net.Uri.parse("package:" + context.packageName))
+                                )
+                            } catch (e: Exception) {
+                                batteryLauncher.launch(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                            }
+                        }
+                        SetChip("إعدادات التطبيق في الجوال", false) {
+                            context.startActivity(
+                                Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                                    .setData(android.net.Uri.parse("package:" + context.packageName))
+                            )
+                        }
+                    }
+                    Text(
+                        "في جوالات شاومي: من إعدادات التطبيق فعّل «التشغيل التلقائي» وخلّ «توفير البطارية» على «بلا قيود»",
+                        color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)
+                    )
+                }
+                val version = remember {
+                    try { context.packageManager.getPackageInfo(context.packageName, 0).versionName } catch (e: Exception) { "" }
+                }
+                Text("جزء عمّ · الإصدار $version", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp))
+            }
+        }
+    }
 }
