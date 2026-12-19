@@ -1439,10 +1439,11 @@ fun AppScreen(player: ExoPlayer, openReview: Boolean = false) {
                                 Modifier.fillMaxWidth().padding(top = 150.dp, start = 24.dp, end = 24.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                Text("🎤", fontSize = 40.sp)
+                                Text(if (hideOnly) "🙈" else "🎤", fontSize = 40.sp)
                                 Spacer(Modifier.height(10.dp))
                                 Text(
-                                    "ابدأ القراءة من حفظك" +
+                                    if (hideOnly) "الآيات مخفية، اقرأ من حفظك\nولما تحتاج اضغط «اكشف كلمة» أو «اكشف آية» تحت"
+                                    else "ابدأ القراءة من حفظك" +
                                         (if (basmalaCount > 0) "، من البسملة" else "") +
                                         "\nوكل كلمة تقولها صح تنكتب هنا في مكانها",
                                     color = Muted, fontSize = 17.sp, textAlign = TextAlign.Center,

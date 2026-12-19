@@ -80,7 +80,9 @@ jobs:
             sleep 2
             adb shell input tap 293 445
             sleep 3
-            adb shell input tap 300 1700
+            adb shell input tap 780 1950
+            sleep 1
+            adb shell input tap 780 1950
             sleep 2
             adb shell screencap -p /sdcard/hide.png
             adb pull /sdcard/hide.png hide.png || true
