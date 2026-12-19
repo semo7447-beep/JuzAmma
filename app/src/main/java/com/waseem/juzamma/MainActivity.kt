@@ -635,7 +635,12 @@ fun AppScreen(player: ExoPlayer, openReview: Boolean = false) {
         playAyah = -1
         recNote = ""
         tasmeeOn = true
-        if (!listen) { listening = false; return } // وضع الإخفاء: بدون استماع
+        if (!listen) {
+            // وضع الإخفاء: بدون استماع، والبسملة ظاهرة من البداية
+            listening = false
+            tasmeeMatched = tasmeeWords.count { it.ayah == 0 }
+            return
+        }
         startRecorder()
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
             tasmeeSpoken = "جوالك ما فيه خدمة التعرّف على الصوت. ثبّت تطبيق قوقل (Google) وفعّل الكتابة بالصوت"
