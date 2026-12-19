@@ -50,12 +50,21 @@ val juzAmma = listOf(
 
 const val BASMALA = "بِسۡمِ ٱللَّهِ ٱلرَّحۡمَٰنِ ٱلرَّحِيمِ"
 
-fun ayahUrl(reciter: Reciter, surah: Int, ayah: Int): String =
+fun remoteAyahUrl(reciter: Reciter, surah: Int, ayah: Int): String =
     "https://everyayah.com/data/${reciter.folder}/" +
         String.format(Locale.US, "%03d%03d.mp3", surah, ayah)
 
-fun surahUrl(server: String, surah: Int): String =
-    server + String.format(Locale.US, "%03d.mp3", surah)
+// إذا الصوت محمّل في الجوال نشغّله منه (بدون إنترنت)، وإلا من الإنترنت
+fun ayahUrl(reciter: Reciter, surah: Int, ayah: Int): String {
+    val f = OfflineAudio.ayahFile(reciter, surah, ayah)
+    return if (f != null && f.length() > 0) "file://" + f.absolutePath else remoteAyahUrl(reciter, surah, ayah)
+}
+
+fun surahUrl(server: String, surah: Int): String {
+    val r = reciters.firstOrNull { it.surahServer == server }
+    val f = r?.let { OfflineAudio.surahFile(it, surah) }
+    return if (f != null && f.length() > 0) "file://" + f.absolutePath else server + String.format(Locale.US, "%03d.mp3", surah)
+}
 
 // ===== قراءة عدة سور =====
 // ترتيب السور: من الناس إلى الكافرون يمشي تنازلي، ومن النبأ إلى الناس تصاعدي

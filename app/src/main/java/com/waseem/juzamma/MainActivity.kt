@@ -70,21 +70,23 @@ import java.io.File
 
 // الألوان
 val Yellow = Color(0xFFFFD43B)
-val Highlight = Color(0xFFA6E3A1) // أخضر لتحديد الآية اللي تنقرأ
-val Cream = Color(0xFFFBF7EC)
-val Paper = Color(0xFFFFFDF6)
-val Ink = Color(0xFF2A2416)
-val Muted = Color(0xFF6B5F45)
-val Faded = Color(0xFFB3A888)
+val Highlight: Color get() = if (AppTheme.dark) Color(0xFF2E5B35) else Color(0xFFA6E3A1) // أخضر لتحديد الآية اللي تنقرأ
+val Cream: Color get() = if (AppTheme.dark) Color(0xFF13100A) else Color(0xFFFBF7EC)
+val Paper: Color get() = if (AppTheme.dark) Color(0xFF1D1911) else Color(0xFFFFFDF6)
+val Ink: Color get() = if (AppTheme.dark) Color(0xFFF4ECD4) else Color(0xFF2A2416)
+val Muted: Color get() = if (AppTheme.dark) Color(0xFFBDB190) else Color(0xFF6B5F45)
+val Faded: Color get() = if (AppTheme.dark) Color(0xFF6F6650) else Color(0xFFB3A888)
 val Gold = Color(0xFFB08A10)
 val Frame = Color(0xFFC9B68A)
 val Panel = Color(0xFF211C10)
 val PanelSoft = Color(0xFF3A3220)
 val PanelText = Color(0xFFFFF6D6)
 val PanelMuted = Color(0xFFCDBF95)
-val Correct = Color(0xFF1E7B34)
-val PaperSoftBtn = Color(0xFFF1E9D2)
-val Wrong = Color(0xFFC62828)
+val Correct: Color get() = if (AppTheme.dark) Color(0xFF6CCB7C) else Color(0xFF1E7B34)
+val PaperSoftBtn: Color get() = if (AppTheme.dark) Color(0xFF2E281B) else Color(0xFFF1E9D2)
+// كتابة غامقة ثابتة فوق الأزرار الصفراء
+val InkDark = Color(0xFF2A2416)
+val Wrong: Color get() = if (AppTheme.dark) Color(0xFFFF7A7A) else Color(0xFFC62828)
 
 // خط مصحف المدينة (مجمع الملك فهد)
 val QuranFont = FontFamily(Font(R.font.hafs))
@@ -98,6 +100,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         player = PlayerHolder.get(this)
+        OfflineAudio.init(this)
+        AppTheme.mode = getSharedPreferences("settings", MODE_PRIVATE).getInt("theme", 0)
+        val openReview = intent?.getBooleanExtra("openReview", false) == true
         // نربط الشاشة بخدمة التشغيل في الخلفية (عشان يكمل مع قفل الشاشة ويظهر في الإشعار والسيارة)
         controller = androidx.media3.session.MediaController.Builder(
             this, androidx.media3.session.SessionToken(this, android.content.ComponentName(this, PlaybackService::class.java))
@@ -111,17 +116,18 @@ class MainActivity : ComponentActivity() {
         setContent {
             // بعض الجوالات مكبّرين الخط من الإعدادات، نحدّه عشان الأزرار ما تغطي الآيات
             val d = LocalDensity.current
+            AppTheme.systemDark = androidx.compose.foundation.isSystemInDarkTheme()
             CompositionLocalProvider(
                 LocalLayoutDirection provides LayoutDirection.Rtl,
                 LocalDensity provides Density(d.density, minOf(d.fontScale, 1.1f))
             ) {
                 MaterialTheme(
                     colorScheme = lightColorScheme(
-                        primary = Yellow, onPrimary = Ink,
+                        primary = Yellow, onPrimary = InkDark,
                         background = Cream, surface = Paper, onSurface = Ink
                     )
                 ) {
-                    AppScreen(player)
+                    AppScreen(player, openReview)
                 }
             }
         }
@@ -155,13 +161,22 @@ fun shareApp(context: Context) {
 }
 
 @Composable
-fun AppScreen(player: ExoPlayer) {
+fun AppScreen(player: ExoPlayer, openReview: Boolean = false) {
     val context = LocalContext.current
 
     // الإعدادات تنحفظ في الجوال
     val prefs = remember { context.getSharedPreferences("settings", Context.MODE_PRIVATE) }
     var startLast by remember { mutableStateOf(prefs.getBoolean("startLast", false)) }
     var showSettings by remember { mutableStateOf(false) }
+    // نوافذ: "hifz" خريطة حفظي، "review" مراجعة اليوم، "mistakes" أخطائي
+    var featureDialog by remember { mutableStateOf(if (openReview) "review" else "") }
+    var speed by remember { mutableFloatStateOf(prefs.getFloat("speed", 1f)) }
+    var ayahRepeat by remember { mutableIntStateOf(prefs.getInt("ayahRepeat", 1)) }
+    var themeMode by remember { mutableIntStateOf(prefs.getInt("theme", 0)) }
+    var remind by remember { mutableStateOf(prefs.getBoolean("remind", false)) }
+    var remindH by remember { mutableIntStateOf(prefs.getInt("remindH", 20)) }
+    var hideOnly by remember { mutableStateOf(false) } // وضع الإخفاء: الآيات مخفية وتكشفها بنفسك
+    var voiceSearch by remember { mutableStateOf(false) }
     var sleepEnd by remember { mutableLongStateOf(0L) } // مؤقت الإيقاف
     var surah by remember {
         mutableStateOf(
@@ -201,8 +216,16 @@ fun AppScreen(player: ExoPlayer) {
     var tjRecording by remember { mutableStateOf(false) }
     var tjHasRec by remember { mutableStateOf(false) }
     var nowPlayingId by remember { mutableStateOf("") }
-    LaunchedEffect(reciter, fontSize, loop, announce, surah, startLast) {
+    LaunchedEffect(speed) { player.setPlaybackSpeed(speed) }
+    LaunchedEffect(themeMode) { AppTheme.mode = themeMode }
+    LaunchedEffect(reciter, fontSize, loop, announce, surah, startLast, speed, ayahRepeat, themeMode, remind, remindH) {
         prefs.edit()
+            .putFloat("speed", speed)
+            .putInt("ayahRepeat", ayahRepeat)
+            .putInt("theme", themeMode)
+            .putBoolean("remind", remind)
+            .putInt("remindH", remindH)
+            .putInt("remindM", 0)
             .putInt("reciter", reciters.indexOf(reciter).coerceAtLeast(0))
             .putFloat("fontSize", fontSize)
             .putBoolean("loop", loop)
@@ -362,7 +385,8 @@ fun AppScreen(player: ExoPlayer) {
                 list += MediaItem.Builder().setUri(ayahUrl(r, 1, 1)).setMediaId("0")
                     .quranInfo("سورة ${s.name} · البسملة", r.name).build()
             }
-            (f..t).forEach { list += ayahItem(it, r, s) }
+            // كل آية تتكرر عدد المرات اللي اخترته قبل ما ينتقل للي بعدها
+            (f..t).forEach { a -> repeat(ayahRepeat.coerceAtLeast(1)) { list += ayahItem(a, r, s) } }
             list
         }
         player.setMediaItems(items)
@@ -427,8 +451,10 @@ fun AppScreen(player: ExoPlayer) {
                 } else {
                     if (f == 1) items += MediaItem.Builder().setUri(ayahUrl(reciter, 1, 1)).setMediaId("${s.number}:0")
                         .quranInfo("سورة ${s.name} · البسملة", reciter.name).build()
-                    for (a in f..t) items += MediaItem.Builder().setUri(ayahUrl(reciter, s.number, a)).setMediaId("${s.number}:$a")
-                        .quranInfo("سورة ${s.name} · آية ${arabicDigits(a)}", reciter.name).build()
+                    for (a in f..t) repeat(ayahRepeat.coerceAtLeast(1)) {
+                        items += MediaItem.Builder().setUri(ayahUrl(reciter, s.number, a)).setMediaId("${s.number}:$a")
+                            .quranInfo("سورة ${s.name} · آية ${arabicDigits(a)}", reciter.name).build()
+                    }
                 }
             }
             // إذا بدأ التسميع وهو يجهّز، ما نشغّل القارئ
@@ -578,8 +604,9 @@ fun AppScreen(player: ExoPlayer) {
         playNextWordUrl()
     }
 
-    fun startTasmee(f: Int = from, t: Int = to, keepLog: Boolean = false, label: String? = null) {
+    fun startTasmee(f: Int = from, t: Int = to, keepLog: Boolean = false, label: String? = null, listen: Boolean = true) {
         if (ayat.isEmpty()) return
+        hideOnly = !listen
         player.pause()
         tasmeeTitle = label ?: "تسميع من آية ${arabicDigits(f)} إلى ${arabicDigits(t)}"
         if (label == null) { tasmeeQueue = emptyList(); tasmeeTotal = 1 }
@@ -608,6 +635,7 @@ fun AppScreen(player: ExoPlayer) {
         playAyah = -1
         recNote = ""
         tasmeeOn = true
+        if (!listen) { listening = false; return } // وضع الإخفاء: بدون استماع
         startRecorder()
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
             tasmeeSpoken = "جوالك ما فيه خدمة التعرّف على الصوت. ثبّت تطبيق قوقل (Google) وفعّل الكتابة بالصوت"
@@ -785,6 +813,7 @@ fun AppScreen(player: ExoPlayer) {
                 if (tasmeeMistakes.lastOrNull()?.index != r.errorAt) {
                     val w = tasmeeWords[r.errorAt]
                     tasmeeMistakes += Mistake(r.errorAt, w.ayah, w.display, tasmeeWrong, if (tasmeeTotal > 1) surah.name else "")
+                    MistakeLog.add(context, SavedMistake(surah.number, w.ayah, w.display, tasmeeWrong, System.currentTimeMillis()))
                 }
                 // غلط: نوضح الصح ونرجع نسمع على طول؛ تعيد من قبلها وتكمل بدون ما تضغط تشغيل
                 recognizer.cancel()
@@ -798,6 +827,11 @@ fun AppScreen(player: ExoPlayer) {
             r.matched >= tasmeeWords.size -> {
                 recognizer.cancel()
                 listening = false
+                // خلصت السورة كاملة: تنحسب مراجعة، وإذا ما كانت في حفظك تنضاف «حافظها»
+                if (from == 1 && to == surah.ayahCount) {
+                    if (Hifz.status(context, surah.number) == 0) Hifz.setStatus(context, surah.number, 2)
+                    else Hifz.markReviewed(context, surah.number)
+                }
                 // خلصت السورة: ننتقل للسورة الجاية
                 tasmeeQueue.firstOrNull()?.let { (ns, nf, nt) ->
                     val idx = tasmeeTotal - tasmeeQueue.size + 1
@@ -891,6 +925,15 @@ fun AppScreen(player: ExoPlayer) {
     }
 
     fun onCommandResults(options: List<String>) {
+        if (voiceSearch) {
+            voiceSearch = false
+            val hit = options.firstNotNullOfOrNull { findAyahByVoice(context, it) }
+            if (hit == null) { lastHeard = "ما لقيت الآية، اقرأ جزء أطول منها: ${options.firstOrNull() ?: ""}"; return }
+            if (hit.surah != surah) changeSurah(hit.surah)
+            fromText = hit.ayah.toString(); toText = hit.ayah.toString()
+            lastHeard = "لقيتها: سورة ${hit.surah.name} · آية ${arabicDigits(hit.ayah)}"
+            return
+        }
         // نجرب كل الاحتمالات اللي سمعها الجوال، ونأخذ أول وحدة مفهومة
         if (options.none { handleCommand(it) }) {
             lastHeard = "ما فهمت: ${options.firstOrNull() ?: ""}"
@@ -1091,8 +1134,32 @@ fun AppScreen(player: ExoPlayer) {
             announce = announce, onAnnounce = { announce = it },
             sleepLeftMin = if (sleepEnd > 0) ((sleepEnd - System.currentTimeMillis()) / 60000 + 1).toInt() else 0,
             onSleep = { min -> sleepEnd = if (min <= 0) 0L else System.currentTimeMillis() + min * 60_000L },
+            speed = speed, onSpeed = { speed = it },
+            ayahRepeat = ayahRepeat, onAyahRepeat = { ayahRepeat = it; stopPlaying() },
+            themeMode = themeMode, onTheme = { themeMode = it },
+            remind = remind, remindH = remindH,
+            onRemind = { on, h ->
+                remind = on; remindH = h
+                if (on) Reminder.schedule(context, h, 0) else Reminder.cancel(context)
+            },
+            onFeature = { featureDialog = it; showSettings = false },
+            onVoiceSearch = { showSettings = false; voiceSearch = true; onMicClick() },
+            dueCount = Hifz.dueToday(context).size,
             onClose = { showSettings = false }
         )
+    }
+    when (featureDialog) {
+        "hifz" -> HifzMapDialog { featureDialog = "" }
+        "review" -> ReviewDialog(
+            onClose = { featureDialog = "" },
+            onTasmee = { s -> featureDialog = ""; endTasmee(); multiOn = false; changeSurah(s); fromText = "1"; toText = s.ayahCount.toString()
+                scope.launch { delay(400); if (hasMic()) startTasmee(1, s.ayahCount) else onTasmeeClick() } },
+            onListen = { s -> featureDialog = ""; endTasmee(); multiOn = false; changeSurah(s)
+                scope.launch { delay(400); startPlaying(s = s, f = 1, t = s.ayahCount) } }
+        )
+        "mistakes" -> MistakesDialog(onClose = { featureDialog = "" }) { s, a ->
+            featureDialog = ""; endTasmee(); changeSurah(s); if (a > 0) { fromText = a.toString(); toText = a.toString() }
+        }
     }
 
     fun onTasmeeClick() {
@@ -1152,7 +1219,7 @@ fun AppScreen(player: ExoPlayer) {
             Spacer(Modifier.width(8.dp))
             Button(
                 onClick = { shareApp(context) },
-                colors = ButtonDefaults.buttonColors(containerColor = Yellow, contentColor = Ink),
+                colors = ButtonDefaults.buttonColors(containerColor = Yellow, contentColor = InkDark),
                 shape = RoundedCornerShape(12.dp)
             ) { Text("مشاركة", fontWeight = FontWeight.Bold) }
         }
@@ -1173,14 +1240,17 @@ fun AppScreen(player: ExoPlayer) {
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 ZoomButton("+", Yellow) { fontSize = (fontSize + 4f).coerceAtMost(72f) }
-                ZoomButton("−", Color(0xFFF1E9D2)) { fontSize = (fontSize - 4f).coerceAtLeast(14f) }
+                ZoomButton("−", PaperSoftBtn) { fontSize = (fontSize - 4f).coerceAtLeast(14f) }
                 Text("${arabicDigits((fontSize / 26f * 100).toInt())}٪", color = Muted, fontSize = 13.sp)
                 Spacer(Modifier.weight(1f))
                 ToggleChip("تجويد", tajweed) { tajweed = !tajweed }
+                ToggleChip(if (hideOnly && tasmeeOn) "إظهار" else "إخفاء", hideOnly && tasmeeOn) {
+                    if (hideOnly && tasmeeOn) endTasmee() else { endTasmee(); stopPlaying(); startTasmee(listen = false) }
+                }
                 ToggleChip(
-                    if (tasmeeOn || tjOn) "إنهاء التسميع" else if (tajweed) "تسميع بالتجويد" else "تسميع",
-                    tasmeeOn || tjOn
-                ) { onTasmeeClick() }
+                    if ((tasmeeOn && !hideOnly) || tjOn) "إنهاء التسميع" else if (tajweed) "تسميع بالتجويد" else "تسميع",
+                    (tasmeeOn && !hideOnly) || tjOn
+                ) { if (hideOnly && tasmeeOn) { endTasmee(); onTasmeeClick() } else onTasmeeClick() }
             }
             if (tajweed && !tasmeeOn && tajSegs == null) {
                 Text(
@@ -1484,6 +1554,21 @@ fun AppScreen(player: ExoPlayer) {
             }
             if (tjOn) {
                 // اللوحة فوق
+            } else if (tasmeeOn && hideOnly) {
+                HidePanel(
+                    shown = tasmeeMatched, total = tasmeeWords.size,
+                    onWord = { tasmeeMatched = (tasmeeMatched + 1).coerceAtMost(tasmeeWords.size) },
+                    onAyah = {
+                        val cur = tasmeeWords.getOrNull(tasmeeMatched)?.ayah
+                        var i = tasmeeMatched
+                        while (i < tasmeeWords.size && tasmeeWords[i].ayah == cur) i++
+                        tasmeeMatched = i
+                    },
+                    onBack = { tasmeeMatched = (tasmeeMatched - 1).coerceAtLeast(0) },
+                    onAll = { tasmeeMatched = tasmeeWords.size },
+                    onHideAll = { tasmeeMatched = 0 },
+                    onEnd = { endTasmee() }
+                )
             } else if (tasmeeOn) {
                 TasmeePanel(
                     words = tasmeeWords,
@@ -1540,7 +1625,7 @@ fun AppScreen(player: ExoPlayer) {
                                     }
                                     .padding(horizontal = 14.dp, vertical = 10.dp)
                             ) {
-                                Text(r.name, color = if (selected) Ink else PanelText, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                Text(r.name, color = if (selected) InkDark else PanelText, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                             }
                         }
                     }
@@ -1580,7 +1665,7 @@ fun AppScreen(player: ExoPlayer) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Switch(
                                 checked = announce, onCheckedChange = { announce = it },
-                                colors = SwitchDefaults.colors(checkedTrackColor = Yellow, checkedThumbColor = Ink)
+                                colors = SwitchDefaults.colors(checkedTrackColor = Yellow, checkedThumbColor = InkDark)
                             )
                             Spacer(Modifier.width(8.dp))
                             Text("يقول اسم السورة قبل ما يبدأها", color = PanelText, fontSize = 14.sp)
@@ -1623,7 +1708,7 @@ fun AppScreen(player: ExoPlayer) {
                             border = BorderStroke(2.dp, Yellow),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = if (loop) Yellow else Color.Transparent,
-                                contentColor = if (loop) Ink else Yellow
+                                contentColor = if (loop) InkDark else Yellow
                             )
                         ) { Text(if (loop) "التكرار شغّال" else "تكرار", fontWeight = FontWeight.ExtraBold) }
 
@@ -1959,7 +2044,7 @@ fun ModeTab(label: String, on: Boolean, modifier: Modifier, onClick: () -> Unit)
             .background(if (on) Yellow else PanelSoft)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
-    ) { Text(label, color = if (on) Ink else PanelText, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1) }
+    ) { Text(label, color = if (on) InkDark else PanelText, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1) }
 }
 
 // اختيار سورة من قائمة
@@ -2004,7 +2089,7 @@ fun CircleAction(symbol: String, label: String, big: Boolean, onClick: () -> Uni
             contentAlignment = Alignment.Center
         ) {
             Text(
-                symbol, color = if (big) Ink else PanelText,
+                symbol, color = if (big) InkDark else PanelText,
                 fontSize = if (big) 22.sp else 18.sp, fontWeight = FontWeight.Bold
             )
         }
@@ -2030,11 +2115,11 @@ fun ToggleChip(label: String, on: Boolean, onClick: () -> Unit) {
         Modifier
             .height(40.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(if (on) Yellow else Color(0xFFF1E9D2))
+            .background(if (on) Yellow else PaperSoftBtn)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center
-    ) { Text(label, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Ink) }
+    ) { Text(label, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = if (on) InkDark else Ink) }
 }
 
 @Composable
@@ -2042,7 +2127,7 @@ fun ZoomButton(label: String, bg: Color, onClick: () -> Unit) {
     Box(
         Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(bg).clickable(onClick = onClick),
         contentAlignment = Alignment.Center
-    ) { Text(label, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = Ink) }
+    ) { Text(label, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = if (bg == Yellow) InkDark else Ink) }
 }
 
 @Composable
@@ -2101,7 +2186,7 @@ fun MiniPlayer(
             Box(
                 Modifier.size(46.dp).clip(CircleShape).background(Yellow).clickable(onClick = onPlayPause),
                 contentAlignment = Alignment.Center
-            ) { Text(if (playing) "❚❚" else "▶", color = Ink, fontWeight = FontWeight.Black, fontSize = 18.sp) }
+            ) { Text(if (playing) "❚❚" else "▶", color = InkDark, fontWeight = FontWeight.Black, fontSize = 18.sp) }
             Spacer(Modifier.width(6.dp))
             MiniBtn("⏮", onNext)
             Spacer(Modifier.width(6.dp))
@@ -2149,7 +2234,7 @@ fun SetChip(label: String, on: Boolean, onClick: () -> Unit) {
             .background(if (on) Yellow else PaperSoftBtn)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 9.dp)
-    ) { Text(label, color = Ink, fontWeight = if (on) FontWeight.ExtraBold else FontWeight.Medium, fontSize = 14.sp) }
+    ) { Text(label, color = if (on) InkDark else Ink, fontWeight = if (on) FontWeight.ExtraBold else FontWeight.Medium, fontSize = 14.sp) }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -2161,9 +2246,23 @@ fun SettingsDialog(
     loop: Boolean, onLoop: (Boolean) -> Unit,
     announce: Boolean, onAnnounce: (Boolean) -> Unit,
     sleepLeftMin: Int, onSleep: (Int) -> Unit,
+    speed: Float, onSpeed: (Float) -> Unit,
+    ayahRepeat: Int, onAyahRepeat: (Int) -> Unit,
+    themeMode: Int, onTheme: (Int) -> Unit,
+    remind: Boolean, remindH: Int, onRemind: (Boolean, Int) -> Unit,
+    onFeature: (String) -> Unit,
+    onVoiceSearch: () -> Unit,
+    dueCount: Int,
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    // التحميل بدون إنترنت
+    var dlReciter by remember { mutableStateOf(reciter) }
+    var dlCount by remember(dlReciter) { mutableStateOf(OfflineAudio.downloadedCount(dlReciter)) }
+    var dlRunning by remember { mutableStateOf(false) }
+    var dlCancel by remember { mutableStateOf(false) }
+    var dlNote by remember { mutableStateOf("") }
     val pm = context.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
     var batteryOk by remember { mutableStateOf(pm.isIgnoringBatteryOptimizations(context.packageName)) }
     val batteryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
@@ -2189,6 +2288,15 @@ fun SettingsDialog(
                 }
                 Spacer(Modifier.height(8.dp))
 
+                // أدوات الحفظ
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SetChip("🗺 خريطة حفظي", false) { onFeature("hifz") }
+                    SetChip("📅 مراجعة اليوم" + if (dueCount > 0) " (${arabicDigits(dueCount)})" else "", dueCount > 0) { onFeature("review") }
+                    SetChip("❌ أخطائي", false) { onFeature("mistakes") }
+                    SetChip("🔎 ابحث عن آية بصوتك", false) { onVoiceSearch() }
+                }
+                Spacer(Modifier.height(6.dp))
+
                 SettingRow("القارئ") {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         reciters.forEach { r -> SetChip(r.name, r == reciter) { onReciter(r) } }
@@ -2204,6 +2312,77 @@ fun SettingsDialog(
                         SetChip("+", false) { onFontSize(fontSize + 2f) }
                         Spacer(Modifier.width(12.dp))
                         SetChip("الأصلي", false) { onFontSize(26f) }
+                    }
+                }
+                SettingRow("سرعة القراءة") {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f).forEach { v ->
+                            SetChip(if (v == 1f) "عادي" else "×" + arabicDigits0(v), speed == v) { onSpeed(v) }
+                        }
+                    }
+                }
+                SettingRow("تكرار كل آية قبل ما ينتقل للي بعدها") {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(1, 2, 3, 5, 7, 10).forEach { n ->
+                            SetChip(if (n == 1) "مرة" else "${arabicDigits(n)} مرات", ayahRepeat == n) { onAyahRepeat(n) }
+                        }
+                    }
+                }
+                SettingRow("الوضع") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SetChip("حسب الجوال", themeMode == 0) { onTheme(0) }
+                        SetChip("☀ فاتح", themeMode == 1) { onTheme(1) }
+                        SetChip("🌙 ليلي", themeMode == 2) { onTheme(2) }
+                    }
+                }
+                SettingRow("الصوت بدون إنترنت") {
+                    Text("حمّل صوت القارئ للجزء كامل مرة وحدة، وبعدها يقرأ بدون إنترنت (مفيد في السيارة)", color = Muted, fontSize = 13.sp)
+                    Spacer(Modifier.height(6.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        reciters.forEach { r -> SetChip(r.name, r == dlReciter) { if (!dlRunning) dlReciter = r } }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    val (have, all) = dlCount
+                    Text(
+                        if (dlRunning) "جاري التحميل… ${arabicDigits(have)} من ${arabicDigits(all)}"
+                        else if (have >= all) "✓ ${dlReciter.name} محمّل كامل" else "محمّل ${arabicDigits(have)} من ${arabicDigits(all)} ملف",
+                        color = if (have >= all) Correct else Ink, fontWeight = FontWeight.Bold, fontSize = 14.sp
+                    )
+                    if (dlNote.isNotEmpty()) Text(dlNote, color = Wrong, fontSize = 12.sp)
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (dlRunning) SetChip("إيقاف التحميل", true) { dlCancel = true }
+                        else {
+                            if (have < all) SetChip("⬇ تحميل", true) {
+                                dlRunning = true; dlCancel = false; dlNote = ""
+                                val r = dlReciter
+                                scope.launch {
+                                    val failed = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                        OfflineAudio.download(r, { dlCancel }) { d, t ->
+                                            if (d % 5 == 0 || d == t) dlCount = OfflineAudio.downloadedCount(r)
+                                        }
+                                    }
+                                    dlCount = OfflineAudio.downloadedCount(r)
+                                    dlRunning = false
+                                    if (failed > 0) dlNote = "ما تحمّل ${arabicDigits(failed)} ملف، تأكد من الإنترنت واضغط تحميل مرة ثانية"
+                                }
+                            }
+                            if (have > 0) SetChip("🗑 حذف", false) { OfflineAudio.deleteAll(dlReciter); dlCount = OfflineAudio.downloadedCount(dlReciter) }
+                        }
+                    }
+                }
+                SettingRow("تذكير يومي بالمراجعة") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SetChip("بدون", !remind) { onRemind(false, remindH) }
+                        SetChip("يذكّرني", remind) { onRemind(true, remindH) }
+                    }
+                    if (remind) {
+                        Spacer(Modifier.height(6.dp))
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(5 to "٥ الفجر", 7 to "٧ الصبح", 13 to "١ الظهر", 17 to "٥ العصر", 20 to "٨ الليل", 22 to "١٠ الليل").forEach { (h, l) ->
+                                SetChip(l, remindH == h) { onRemind(true, h) }
+                            }
+                        }
                     }
                 }
                 SettingRow("لما تفتح التطبيق") {
@@ -2265,6 +2444,43 @@ fun SettingsDialog(
                 }
                 Text("جزء عمّ · الإصدار $version", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp))
             }
+        }
+    }
+}
+
+
+fun arabicDigits0(v: Float): String {
+    val t = if (v == v.toInt().toFloat()) v.toInt().toString() else v.toString()
+    return t.map { if (it in '0'..'9') '٠' + (it - '0') else if (it == '.') '٫' else it }.joinToString("")
+}
+
+// وضع الإخفاء: الآيات مخفية، وأنت تكشفها كلمة كلمة أو آية آية
+@Composable
+fun HidePanel(
+    shown: Int, total: Int,
+    onWord: () -> Unit, onAyah: () -> Unit, onBack: () -> Unit,
+    onAll: () -> Unit, onHideAll: () -> Unit, onEnd: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.clip(RoundedCornerShape(12.dp)).background(PanelSoft).clickable(onClick = onEnd)
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            ) { Text("→ رجوع للقائمة", color = PanelText, fontWeight = FontWeight.Bold, fontSize = 14.sp) }
+            Spacer(Modifier.width(10.dp))
+            Text("الآيات مخفية · اقرأ من حفظك واكشف لما تحتاج", color = Yellow, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, modifier = Modifier.weight(1f))
+        }
+        Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(PanelSoft)) {
+            Box(Modifier.fillMaxWidth(if (total == 0) 0f else shown.toFloat() / total).fillMaxHeight().background(Yellow))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ModeTab("اكشف كلمة", true, Modifier.weight(1f), onWord)
+            ModeTab("اكشف آية", false, Modifier.weight(1f), onAyah)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ModeTab("رجّع كلمة", false, Modifier.weight(1f), onBack)
+            ModeTab("اكشف الكل", false, Modifier.weight(1f), onAll)
+            ModeTab("خبّ الكل", false, Modifier.weight(1f), onHideAll)
         }
     }
 }

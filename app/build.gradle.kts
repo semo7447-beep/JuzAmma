@@ -12,8 +12,8 @@ android {
         applicationId = "com.waseem.juzamma"
         minSdk = 24
         targetSdk = 34
-        versionCode = 38
-        versionName = "6.0"
+        versionCode = 39
+        versionName = "7.0"
     }
 
     // مفتاح توقيع ثابت عشان التحديثات تنزل فوق النسخة القديمة
