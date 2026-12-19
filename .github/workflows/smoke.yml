@@ -59,8 +59,9 @@ jobs:
             adb shell screencap -p /sdcard/tasmee.png
             adb pull /sdcard/tasmee.png tasmee.png || true
             # نرجع للقائمة ونجرب التشغيل (شريط التشغيل تحت) والإعدادات
-            adb shell input keyevent 4
-            sleep 3
+            adb shell am force-stop com.waseem.juzamma
+            adb shell am start -n com.waseem.juzamma/.MainActivity
+            sleep 8
             adb shell input tap 155 2020
             sleep 12
             adb shell screencap -p /sdcard/playing.png
