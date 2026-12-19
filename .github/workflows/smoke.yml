@@ -58,6 +58,22 @@ jobs:
             sleep 10
             adb shell screencap -p /sdcard/tasmee.png
             adb pull /sdcard/tasmee.png tasmee.png || true
+            # نرجع للقائمة ونجرب التشغيل (شريط التشغيل تحت) والإعدادات
+            adb shell input keyevent 4
+            sleep 3
+            adb shell input tap 155 2020
+            sleep 12
+            adb shell screencap -p /sdcard/playing.png
+            adb pull /sdcard/playing.png playing.png || true
+            adb shell input keyevent 3
+            sleep 8
+            adb shell dumpsys media_session | grep -E "state=|description=" | head -8 > session.txt || true
+            adb shell am start -n com.waseem.juzamma/.MainActivity
+            sleep 4
+            adb shell input tap 430 255
+            sleep 3
+            adb shell screencap -p /sdcard/settings.png
+            adb pull /sdcard/settings.png settings.png || true
             adb logcat -d > logcat-all.txt || true
             adb shell pidof com.waseem.juzamma > pid.txt || echo "NOT RUNNING" > pid.txt
 
@@ -66,6 +82,7 @@ jobs:
         run: |
           grep -E "AndroidRuntime|FATAL|Exception|juzamma|Caused by|\bat " logcat-all.txt > crash.txt || echo "no errors" > crash.txt
           cat pid.txt >> crash.txt || true
+          cat session.txt >> crash.txt || true
 
       - name: Publish results
         if: always()
@@ -80,3 +97,5 @@ jobs:
             screen.png
             tajweed.png
             tasmee.png
+            playing.png
+            settings.png
