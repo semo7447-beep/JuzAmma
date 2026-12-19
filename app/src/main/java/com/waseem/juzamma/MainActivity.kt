@@ -1153,7 +1153,7 @@ fun AppScreen(player: ExoPlayer, openReview: Boolean = false) {
         "review" -> ReviewDialog(
             onClose = { featureDialog = "" },
             onTasmee = { s -> featureDialog = ""; endTasmee(); multiOn = false; changeSurah(s); fromText = "1"; toText = s.ayahCount.toString()
-                scope.launch { delay(400); if (hasMic()) startTasmee(1, s.ayahCount) else onTasmeeClick() } },
+                scope.launch { delay(400); if (hasMic()) startTasmee(1, s.ayahCount) else { pendingTasmee = true; micPermission.launch(Manifest.permission.RECORD_AUDIO) } } },
             onListen = { s -> featureDialog = ""; endTasmee(); multiOn = false; changeSurah(s)
                 scope.launch { delay(400); startPlaying(s = s, f = 1, t = s.ayahCount) } }
         )
