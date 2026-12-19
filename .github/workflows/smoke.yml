@@ -75,6 +75,22 @@ jobs:
             sleep 3
             adb shell screencap -p /sdcard/settings.png
             adb pull /sdcard/settings.png settings.png || true
+            # وضع الإخفاء
+            adb shell input tap 133 377
+            sleep 2
+            adb shell input tap 293 445
+            sleep 3
+            adb shell input tap 300 1700
+            sleep 2
+            adb shell screencap -p /sdcard/hide.png
+            adb pull /sdcard/hide.png hide.png || true
+            # الوضع الليلي
+            adb shell cmd uimode night yes || true
+            adb shell am force-stop com.waseem.juzamma
+            adb shell am start -n com.waseem.juzamma/.MainActivity
+            sleep 8
+            adb shell screencap -p /sdcard/dark.png
+            adb pull /sdcard/dark.png dark.png || true
             adb logcat -d > logcat-all.txt || true
             adb shell pidof com.waseem.juzamma > pid.txt || echo "NOT RUNNING" > pid.txt
 
@@ -100,3 +116,5 @@ jobs:
             tasmee.png
             playing.png
             settings.png
+            hide.png
+            dark.png
